@@ -48,9 +48,12 @@ class PMA_A7_GTP_BASEX(LiteXModule):
         self.cd_eth_tx_half = ClockDomain(reset_less=True)
         self.cd_eth_rx_half = ClockDomain(reset_less=True)
 
-        # for specifying clock constraints. 62.5MHz clocks.
+        # For specifying clock constraints: the transceiver's output clocks, at half the eth_tx/eth_rx
+        # rate (20-bit datapath); the PLLs/MMCMs below derive eth_tx/eth_rx and the halves from them.
         self.txoutclk = Signal()
         self.rxoutclk = Signal()
+        self.txoutclk_freq = tx_clk_freq/2
+        self.rxoutclk_freq = rx_clk_freq/2
 
         # # #
 

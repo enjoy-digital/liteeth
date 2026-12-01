@@ -29,6 +29,8 @@ class LoopbackPMA(LiteXModule):
         self.rx_valid = Signal(reset=1)
         self.txoutclk = Signal()
         self.rxoutclk = Signal()
+        self.txoutclk_freq = 62.5e6
+        self.rxoutclk_freq = 62.5e6
         for name in ("pll", "tx_mmcm", "rx_mmcm", "tx_init", "rx_init", "gearbox"):
             setattr(self, name, SimpleNamespace())
         self.tx_data = Signal(10)
