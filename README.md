@@ -74,6 +74,7 @@ the examples, the debugging and the registers:
 - Read it: [PDF](https://github.com/enjoy-digital/liteeth/releases/download/manual-nightly/liteeth_manual.pdf) or
   [HTML](https://github.com/enjoy-digital/liteeth/releases/download/manual-nightly/liteeth_manual.html) (rebuilt nightly).
 - Sources and local build: [doc/manual](doc/manual/README.md).
+- Optional IEEE 802.3x PAUSE integration: [flow control](doc/flow_control.md).
 - Developer notes (datapaths, PHYs, PTP, standalone generator): [doc](doc).
 
 [> FPGA Proven
