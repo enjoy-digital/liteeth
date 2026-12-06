@@ -84,6 +84,8 @@ class LiteEthMACCore(LiteXModule):
     - with_store_and_forward: Store-and-forward packet FIFOs at the PHY: True, False or "auto".
     - sys_clk_freq          : System clock frequency, used by "auto" store-and-forward (defaults to the
                               SoC one when available).
+    - with_pipelining       : Registered stages on the PHY clock paths: True, False or "auto" (PHYs
+                              clocked above eth_pipelining_clk_freq, or a PHY's with_mac_pipelining).
     """
     def __init__(self, phy, dw,
         with_sys_datapath      = False,
@@ -96,6 +98,7 @@ class LiteEthMACCore(LiteXModule):
         eth_mtu                = eth_mtu_default,
         with_store_and_forward = "auto",
         sys_clk_freq           = None,
+        with_pipelining        = "auto",
         ):
 
         # Endpoints.
@@ -137,6 +140,14 @@ class LiteEthMACCore(LiteXModule):
                 eth_needs_store_and_forward(phy, dw=dw, sys_clk_freq=sys_clk_freq))
         self.with_store_and_forward = with_store_and_forward
 
+        # Registered stages (stream.Buffer with registered valid and ready) that cut the
+        # combinational ready/valid chains of the PHY clock domains: "auto" adds them for fast
+        # PHY clocks only, a PHY or an SoC with a slow FPGA can ask for them at lower rates.
+        assert with_pipelining in [True, False, "auto"]
+        if with_pipelining == "auto":
+            with_pipelining = eth_needs_pipelining(phy)
+        self.with_pipelining = with_pipelining
+
         # CSRs.
         # -----
         # Expose the optional preamble/CRC feature state to software.
@@ -172,6 +183,17 @@ class LiteEthMACCore(LiteXModule):
                 self.comb += self.cdc_rst.eq(tx_cdc.ext_rst_to)
                 self.submodules += tx_cdc
                 self.pipeline.append(tx_cdc)
+
+                # Ends the ready chain of the eth_tx stages at the CDC read pointer.
+                if with_pipelining:
+                    self.add_buffer(dw)
+
+            def add_buffer(self, dw):
+                """Add a registered stage in eth_tx."""
+                tx_buffer = stream.Buffer(eth_phy_description(dw), pipe_valid=True, pipe_ready=True)
+                tx_buffer = self.to_cd(tx_buffer, "eth_tx")
+                self.submodules += tx_buffer
+                self.pipeline.append(tx_buffer)
 
             def add_converter(self, cd):
                 """Add a stride converter in the selected clock domain."""
@@ -213,7 +235,7 @@ class LiteEthMACCore(LiteXModule):
 
             def add_packet_fifo(self):
                 """Hold each frame whole before starting it, so the PHY can be fed at line rate."""
-                if eth_needs_pipelining(phy):
+                if with_pipelining:
                     tx_buffer = stream.Buffer(eth_phy_description(phy_dw), pipe_valid=True, pipe_ready=True)
                     tx_buffer = self.to_cd(tx_buffer, "eth_tx")
                     self.submodules += tx_buffer
@@ -260,6 +282,9 @@ class LiteEthMACCore(LiteXModule):
         # Buffer complete frames before they reach the PHY to prevent TX underruns.
         if with_store_and_forward:
             tx_datapath.add_packet_fifo()
+        # Register the PHY's combinational sink.ready (ex RGMII at 10/100Mbps).
+        if with_pipelining:
+            tx_datapath.add_buffer(phy_dw)
         # Insert the gap after buffering, in eth_tx: a FIFO would otherwise remove idle cycles.
         if not getattr(phy, "integrated_ifg_inserter", False):
             tx_datapath.add_gap()
@@ -303,7 +328,7 @@ class LiteEthMACCore(LiteXModule):
 
                 # source.error is combinational from be through the per-lane CRC engine
                 # select. Buffering here avoids disturbing error/last alignment inside the checker.
-                if eth_needs_pipelining(phy):
+                if with_pipelining:
                     rx_crc_buffer = stream.Buffer(eth_phy_description(datapath_dw),
                         pipe_valid=True, pipe_ready=True)
                     rx_crc_buffer = ClockDomainsRenamer(cd_rx)(rx_crc_buffer)
@@ -322,6 +347,14 @@ class LiteEthMACCore(LiteXModule):
                 rx_padding = ClockDomainsRenamer(cd_rx)(rx_padding)
                 self.submodules += rx_padding
                 self.pipeline.append(rx_padding)
+
+                # The length compare decides the error flag combinationally.
+                if with_pipelining:
+                    rx_padding_buffer = stream.Buffer(eth_phy_description(datapath_dw),
+                        pipe_valid=True, pipe_ready=True)
+                    rx_padding_buffer = ClockDomainsRenamer(cd_rx)(rx_padding_buffer)
+                    self.submodules += rx_padding_buffer
+                    self.pipeline.append(rx_padding_buffer)
 
             def add_converter(self, cd):
                 """Add a stride converter in the selected clock domain."""
@@ -345,7 +378,7 @@ class LiteEthMACCore(LiteXModule):
 
             def add_packet_drop_fifo(self, dw):
                 """Buffer whole frames ahead of the CDC, dropping if stalled."""
-                if eth_needs_pipelining(phy):
+                if with_pipelining:
                     rx_buffer = stream.Buffer(eth_phy_description(dw), pipe_valid=True, pipe_ready=False)
                     rx_buffer = ClockDomainsRenamer("eth_rx")(rx_buffer)
                     self.submodules += rx_buffer

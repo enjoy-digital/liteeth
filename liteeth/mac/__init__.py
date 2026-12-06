@@ -76,6 +76,7 @@ class LiteEthMAC(LiteXModule):
         tx_fifo_depth          = 0,
         with_store_and_forward = "auto",
         sys_clk_freq           = None,
+        with_pipelining        = "auto",
     ):
         assert dw%8 == 0
         assert interface  in ["crossbar", "wishbone", "hybrid"]
@@ -95,13 +96,14 @@ class LiteEthMAC(LiteXModule):
             eth_mtu                = eth_mtu,
             with_store_and_forward = with_store_and_forward,
             sys_clk_freq           = sys_clk_freq,
+            with_pipelining        = with_pipelining,
         )
         self.csrs = []
 
         # Crossbar Mode.
         # --------------
         if interface in ["crossbar"]:
-            pipelined = eth_needs_pipelining(phy)
+            pipelined = self.core.with_pipelining
             self.crossbar     = LiteEthMACCrossbar(dw, with_pipelining=pipelined)
             self.packetizer   = LiteEthMACPacketizer(dw)
             self.depacketizer = LiteEthMACDepacketizer(dw)

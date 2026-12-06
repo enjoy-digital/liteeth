@@ -230,11 +230,17 @@ core; see [UDP user ports](#stack-udp-ports).
 ## Pipelining {#arch-pipelining}
 
 Fast PHY clocks leave little logic per cycle. When the PHY receive clock is above 200 MHz, the MAC
-adds register stages: after the CRC checker, before the receive drop FIFO, after the MAC header
-parser, on each port of the MAC crossbar, and before the transmit packet FIFO.
+adds register stages: after the CRC checker, after the padding checker, before the receive drop
+FIFO, after the MAC header parser, on each port of the MAC crossbar, after the transmit clock
+crossing, before the transmit packet FIFO and in front of the PHY (before the inter-frame gap
+inserter, so the gap is not shortened).
 
 The threshold is a rough guess: 10GBASE-R at 156.25 MHz stays below it, 25GBASE-R at 390.625 MHz is
-above it.
+above it. A slow FPGA can need the stages at lower rates (an ECP5 at speed grade 6 or 8 with a 125
+MHz RGMII PHY: the transmit ready chain from the PHY back to the clock crossing and the receive
+padding check do not fit in 8 ns). `with_pipelining` of the MAC (`True`, `False` or `"auto"`, the
+default) forces the choice, and so does a `with_mac_pipelining` attribute of the PHY, which also
+reaches a MAC built by `add_ethernet` or `add_etherbone`.
 
 The IP layer always registers its receive output, which breaks the long combinational paths through
 the stack when the core runs in `sys`. Like the store-and-forward choice, the pipelining choice is
