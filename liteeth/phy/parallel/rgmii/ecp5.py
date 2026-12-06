@@ -363,6 +363,91 @@ class LiteEthPHYRGMIIRX(LiteXModule):
                 )
             ]
 
+# LiteEth PHY RGMII RX Clock Speed Detect ----------------------------------------------------------
+
+class LiteEthRGMIIRXClockSpeedDetect(LiteXModule):
+    """Link speed measured from the RX clock frequency.
+
+    For PHYs that send no RGMII in-band status. The RX clock is 125MHz, 25MHz or 2.5MHz for
+    1000/100/10Mbps: eth_rx cycles are counted over windows of 2**window_bits sys cycles (through a
+    Gray counter, so a stopped clock reads as link down) and compared with the geometric means of
+    these rates.
+
+    Only the clock is seen: link_up means "RX clock running" (some PHYs keep it running at 125MHz
+    without a link: check the link over MDIO) and the duplex mode is not known.
+    """
+    def __init__(self, sys_clk_freq, window_bits=16):
+        self.link_up = Signal()
+        self.speed   = Signal(2) # Same encoding as the in-band status: 0b00 10Mbps, 0b01 100Mbps, 0b10 1000Mbps.
+
+        self.status = CSRStatus(fields=[
+            CSRField("link_status", size=1, description="RX clock status.", values=[
+                ("``0b0``", "No RX clock (link down)."),
+                ("``0b1``", "RX clock running (link up)."),
+            ]),
+            CSRField("clock_speed", size=2, description="Measured RX clock speed.", values=[
+                ("``0b00``", "2.5MHz   (10Mbps)."),
+                ("``0b01``", "25MHz   (100MBps)."),
+                ("``0b10``", "125MHz (1000MBps)."),
+            ]),
+        ], description="Link status measured from the RX clock (same layout as the in-band status).")
+
+        # # #
+
+        # Expected eth_rx cycles per window and thresholds.
+        window = 2**window_bits/sys_clk_freq
+        n_1g   = 125e6*window
+        n_100m =  25e6*window
+        n_10m  = 2.5e6*window
+        assert n_10m >= 16
+        t_1g   = int((n_1g*n_100m)**0.5)
+        t_100m = int((n_100m*n_10m)**0.5)
+        t_10m  = int(n_10m/2)
+
+        # Free running Gray counter in eth_rx.
+        width  = bits_for(int(2*n_1g))
+        binary = Signal(width, reset_less=True)
+        gray   = Signal(width, reset_less=True)
+        self.sync.eth_rx += [
+            binary.eq(binary + 1),
+            gray.eq((binary + 1) ^ ((binary + 1) >> 1)),
+        ]
+
+        # Gray counter resynchronized to sys and converted back to binary.
+        gray_sys   = Signal(width)
+        binary_sys = Signal(width)
+        self.specials += MultiReg(gray, gray_sys, "sys")
+        for i in range(width):
+            self.sync += binary_sys[i].eq(Reduce("XOR", [gray_sys[j] for j in range(i, width)]))
+
+        # Count eth_rx cycles per window and decode the speed.
+        timer = Signal(window_bits)
+        last  = Signal(width)
+        count = Signal(width)
+        self.sync += [
+            timer.eq(timer + 1),
+            If(timer == 0,
+                last.eq(binary_sys),
+                count.eq(binary_sys - last),
+            ),
+            If(count > t_1g,
+                self.link_up.eq(1),
+                self.speed.eq(0b10),
+            ).Elif(count > t_100m,
+                self.link_up.eq(1),
+                self.speed.eq(0b01),
+            ).Elif(count > t_10m,
+                self.link_up.eq(1),
+                self.speed.eq(0b00),
+            ).Else(
+                self.link_up.eq(0),
+            )
+        ]
+        self.comb += [
+            self.status.fields.link_status.eq(self.link_up),
+            self.status.fields.clock_speed.eq(self.speed),
+        ]
+
 # LiteEth PHY RGMII CRG ----------------------------------------------------------------------------
 
 class LiteEthPHYRGMIICRG(LiteXModule):
@@ -439,8 +524,16 @@ class LiteEthPHYRGMII(LiteXModule):
         with_inband_status = True,
         tx_clk             = None,
         with_dynamic_link  = False,
+        with_rx_clk_speed_detect = False,
+        sys_clk_freq       = None,
         ):
-        assert not (with_dynamic_link and not with_inband_status)
+        # With with_rx_clk_speed_detect, the link speed comes from the RX clock frequency instead
+        # of the in-band status (for PHYs that send none); it implies a dynamic link.
+        if with_rx_clk_speed_detect:
+            assert sys_clk_freq is not None
+            with_inband_status = False
+            with_dynamic_link  = True
+        assert not (with_dynamic_link and not (with_inband_status or with_rx_clk_speed_detect))
 
         link_state_rx = None
         link_state_tx = None
@@ -471,6 +564,15 @@ class LiteEthPHYRGMII(LiteXModule):
         self.sink, self.source = self.tx.sink, self.rx.source
         if with_dynamic_link:
             self.tx_gap_cycles = self.crg.tx_gap_cycles
+
+        if with_rx_clk_speed_detect:
+            self.rx_speed = rx_speed = LiteEthRGMIIRXClockSpeedDetect(sys_clk_freq)
+            self.specials += [
+                MultiReg(rx_speed.link_up,                            link_state_rx.link_up,   "eth_rx"),
+                MultiReg(rx_speed.link_up & (rx_speed.speed == 0b00), link_state_rx.link_10M,  "eth_rx"),
+                MultiReg(rx_speed.link_up & (rx_speed.speed == 0b01), link_state_rx.link_100M, "eth_rx"),
+                MultiReg(rx_speed.link_up & (rx_speed.speed == 0b10), link_state_rx.link_1G,   "eth_rx"),
+            ]
 
         if hasattr(pads, "mdc"):
             self.mdio = LiteEthPHYMDIO(pads)
