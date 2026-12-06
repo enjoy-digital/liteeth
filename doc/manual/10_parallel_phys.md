@@ -228,6 +228,14 @@ With `with_dynamic_link=True`, the ECP5 PHY follows the speed of this in-band st
 over two clock periods. It also sets `tx_gap_cycles`, which the MAC uses to scale the inter-frame
 gap with the speed.
 
+Some PHYs send no in-band status (the Broadcom B50612D of the Colorlight i5 and i9, for example).
+With `with_rx_clk_speed_detect=True` and `sys_clk_freq`, the ECP5 PHY takes the speed from the
+frequency of the receive clock instead (125, 25 or 2.5 MHz), counted in `sys` over windows of
+2^16 cycles; the option implies `with_dynamic_link`. The `rx_speed_status` register shows the
+result with the layout of the in-band status, without the duplex bit. Only the clock is seen: link
+up means that the receive clock runs (some PHYs keep it at 125 MHz without a link: read the link
+over MDIO), and the duplex mode is not known (full duplex is assumed).
+
 | Transmit clock | 1 Gbps | 100 Mbps | 10 Mbps |
 |----------------------|-------------------|-----------------------------|------------------------------|
 | RX clock (default) | 12-cycle gap | 24-cycle gap | 24-cycle gap |
@@ -390,8 +398,8 @@ exchanges bare frames. [Simulation and verification](#simulation) shows how to r
 - **Receive errors on MII and GMII.** The MII, GMII and GMII/MII PHYs ignore RX_ER; only the FCS
   check of the MAC catches a corrupted frame.
 - **GMII outside Xilinx.** The GMII and GMII/MII clock modules instantiate `BUFG` primitives.
-- **RGMII speeds.** Only the ECP5 PHY, with `with_dynamic_link`, runs at 10 and 100 Mbps; the
-  other RGMII PHYs run at 1 Gbps.
+- **RGMII speeds.** Only the ECP5 PHY, with `with_dynamic_link` or `with_rx_clk_speed_detect`,
+  runs at 10 and 100 Mbps; the other RGMII PHYs run at 1 Gbps.
 - **RGMII in the generator.** The generator accepts the 7-Series, UltraScale and ECP5 RGMII PHYs
   only; the GW5, Titanium and Trion PHYs are also not exported by `liteeth.phy`.
 - **RGMII delays.** The Agilex PHY ignores `rx_delay`. The 7-Series PHY limits `rx_delay` with a
