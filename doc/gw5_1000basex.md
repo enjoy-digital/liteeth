@@ -48,7 +48,8 @@ writes `gw5_1000basex.csr` in the gateware directory and loads it with
 or file writes during Python module construction are needed.
 
 To modify the SerDes setup, export the embedded TOML and regenerate the
-register writes with Gowin 1.9.12's generator. For lane 1:
+register writes with Gowin 1.9.12's generator (checked with 1.9.12.02 SP2 and
+1.9.12.04). For lane 1:
 
 ```sh
 python3 -c 'from liteeth.phy.gw5_1000basex import _serdes_toml; print(_serdes_toml.format(lane=1, other_lane=0), end="")' > gw5_1000basex.toml
@@ -62,7 +63,16 @@ writes and updating the vendor-configuration checksums in the tests.
 The generator requires its vendor runtime dependencies. Regeneration is
 only needed when changing the SerDes configuration. The checked-in setup
 configures the selected lane for 1.25 Gb/s TX/RX, 10-bit data, hardware comma
-alignment, and fabric-controlled lane/PCS resets. Sharing the SerDes with
+alignment, and fabric-controlled lane/PCS resets.
+
+The RX fabric clock is the recovered clock divided to the word rate, and the
+hardware word aligner moves the symbol boundary against it by 0 to 9 bits at
+each acquisition without reporting the slip, so the receive latency changes by
+whole bit periods from one link-up to the next. Applications that need a known
+latency (e.g. White Rabbit) can pass `word_align=False` to `GW5SerDes`: the
+aligner is disabled and `rx_data` is the raw 10-bit stream to align in fabric.
+With `word_align_enable = false`, the regenerated configuration differs only in
+the lane's `cfg_fpcs` write (0x1FB to 0x1FF), which `GW5SerDes` applies. Sharing the SerDes with
 another IP requires a combined configuration.
 The board target therefore rejects simultaneous 1000BASE-X and PCIe use.
 

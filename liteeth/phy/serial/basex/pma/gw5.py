@@ -9,7 +9,7 @@ from migen import *
 from litex.gen import *
 
 from liteeth.phy.serial.gw5_serdes import gw5_check_lane, gw5_gtr12_quad_params, gw5_add_serdes_csr
-from liteeth.phy.serial.basex.pma.gw5_config import _serdes_csr
+from liteeth.phy.serial.basex.pma.gw5_config import _serdes_csr, _serdes_word_align_off
 
 # GW5 Raw SerDes -----------------------------------------------------------------------------------
 
@@ -21,8 +21,13 @@ class GW5SerDes(LiteXModule):
     interface nor hardware comma alignment guarantees deterministic latency.
     rx_fifo_level/tx_fifo_level expose the interface FIFO occupancies for
     latency diagnostics; they are in the RX and TX clock domains.
+
+    The RX clock is the recovered clock divided to the word rate, and the hardware word aligner
+    moves the symbol boundary against it by 0 to 9 bits at each acquisition without reporting
+    it. With word_align=False the aligner is disabled: rx_data is the raw 10-bit stream and
+    aligned stays low, so the caller can align in fabric and know the bit slip.
     """
-    def __init__(self, platform, lane=0, tx_clk=None, rx_clk=None):
+    def __init__(self, platform, lane=0, tx_clk=None, rx_clk=None, word_align=True):
         gw5_check_lane(platform, lane, "GW5SerDes")
         self.reset    = Signal()
         # The caller can provide the clock signals (e.g. its clock domain clocks) to keep their
@@ -67,4 +72,9 @@ class GW5SerDes(LiteXModule):
         self.specials += Instance("GTR12_QUAD", **serdes_params)
 
         # Configuration ----------------------------------------------------------------------------
-        gw5_add_serdes_csr(platform, "gw5_1000basex.csr", _serdes_csr[lane])
+        csr = _serdes_csr[lane]
+        if not word_align:
+            old, new = _serdes_word_align_off[lane]
+            assert csr.count(old) == 1
+            csr = csr.replace(old, new)
+        gw5_add_serdes_csr(platform, "gw5_1000basex.csr", csr)

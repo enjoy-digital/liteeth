@@ -535,6 +535,13 @@ upar_write_driver(0x908868,0x00707120) # q1.release_ln
 """,
 }
 
+# Hardware word aligner off: _serdes_toml regenerated with word_align_enable = false for the lane
+# changes only its PCS cfg_fpcs write (bit 2 set).
+_serdes_word_align_off = {
+    0 : ("upar_write_driver(0x909068,0x000001FB)", "upar_write_driver(0x909068,0x000001FF)"),
+    1 : ("upar_write_driver(0x909268,0x000001FB)", "upar_write_driver(0x909268,0x000001FF)"),
+}
+
 _serdes_toml = """\
 # GW5AST-138B Q1 lane {lane}: 100 MHz REFCLK1, 1.25 Gb/s, raw 10-bit PCS.
 # Source for the embedded CSR configuration; see doc/gw5_1000basex.md for regeneration.

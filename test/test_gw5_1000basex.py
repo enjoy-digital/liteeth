@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from migen import *
 from migen.sim import passive
 
-from liteeth.phy.gw5_1000basex import GW5_1000BASEX
+from liteeth.phy.gw5_1000basex import GW5_1000BASEX, GW5SerDes
 
 
 class SerDesLoopback:
@@ -54,6 +54,29 @@ class TestGW51000BASEX(unittest.TestCase):
                 writes = "\n".join(line.split("#")[0].strip()
                     for line in commands.splitlines() if line.startswith("upar_write_driver")) + "\n"
                 self.assertEqual(hashlib.sha256(writes.encode()).hexdigest(), checksum)
+
+    def test_serdes_configuration_without_word_aligner(self):
+        # SHA256 of Gowin 1.9.12's ordered register writes with word_align_enable = false.
+        expected = {
+            0 : "58c07540815b9586e05935e333f7e1649727c7a71709198cd7191032a952a47a",
+            1 : "f8059d239783a572c00f1f6ff699ca0acb2e53d7913c4af0ae13e43d7581f757",
+        }
+        for lane, checksum in expected.items():
+            with self.subTest(lane=lane):
+                writes = {}
+                for word_align in (True, False):
+                    platform = SimpleNamespace(devicename="GW5AST-138B",
+                        toolchain=SimpleNamespace(additional_tcl_commands=[]))
+                    GW5SerDes(platform, lane=lane, word_align=word_align)
+                    commands = "\n".join(platform.toolchain.additional_tcl_commands)
+                    writes[word_align] = [line.split("#")[0].strip()
+                        for line in commands.splitlines() if line.startswith("upar_write_driver")]
+                changed = [(a, b) for a, b in zip(writes[True], writes[False]) if a != b]
+                self.assertEqual(len(writes[True]), len(writes[False]))
+                self.assertEqual(len(changed), 1)
+                self.assertIn("0x000001FF", changed[0][1])
+                text = "\n".join(writes[False]) + "\n"
+                self.assertEqual(hashlib.sha256(text.encode()).hexdigest(), checksum)
 
     def _test_loopback(self, lane):
         platform = SimpleNamespace(devicename="GW5AST-138B",
