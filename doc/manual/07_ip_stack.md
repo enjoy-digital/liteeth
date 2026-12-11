@@ -82,11 +82,16 @@ The header is fixed except for the addresses, the length and the protocol:
 |----------------------|----------------------------------------------------|
 | Version, IHL | 4, 5 (20-byte header, no options) |
 | Identification | 0 |
-| Flags and offset | 0 (no fragmentation, DF not set) |
+| Flags and offset | Don't Fragment set, offset 0 |
 | TTL | 128 |
 | Protocol | From the user port: 1 (ICMP), 2 (IGMP), 17 (UDP) |
 | Source address | The core's IP address |
 | Header checksum | Computed per packet |
+
+The packets are never fragments, and Don't Fragment tells the routers not to make any: a packet
+too large for a link of the path is dropped there, and the core does not handle the ICMP message
+that reports it. With this flag the constant identification is allowed (RFC 6864), and the
+adapters that check it take the packets: a RoCEv2 adapter drops the ones without it.
 
 The destination selection looks at the destination IP address of each packet:
 

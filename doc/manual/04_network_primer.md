@@ -75,7 +75,7 @@ of the packet. The table below lists the fields and what LiteEth puts in them.
 | DSCP, ECN | 1 byte | Priority and congestion marking | 0 |
 | Total length | 2 bytes | Header and payload, in bytes | Computed |
 | Identification | 2 bytes | Groups the fragments of one packet | 0 |
-| Flags, offset | 2 bytes | Don't fragment, more fragments, fragment offset | 0 |
+| Flags, offset | 2 bytes | Don't fragment, more fragments, fragment offset | Don't fragment |
 | TTL | 1 byte | Time to live: hops left before the packet dies | 128 |
 | Protocol | 1 byte | 1 for ICMP, 2 for IGMP, 17 for UDP | Per packet |
 | Checksum | 2 bytes | Checksum of the header | Computed |
