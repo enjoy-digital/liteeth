@@ -14,6 +14,7 @@ Read it to pick a frontend and to use it from the host. The Etherbone protocol i
 | Etherbone master | `LiteEthEtherbone` | Wishbone master on the SoC bus | `litex_server`, `RemoteClient` |
 | Etherbone slave | `LiteEthEtherbone` | Wishbone slave | An Etherbone peer |
 | UDP streamer | `LiteEthUDPStreamer` | Data stream in each direction | Any UDP socket |
+| RoCEv2 streamer | `LiteEthRoCEv2` `Streamer` | Data stream in each direction | RDMA verbs, on an RDMA adapter |
 | Raw UDP port | `get_port()` | Full UDP user port | Any UDP socket |
 
 ## Choosing a frontend {#fe-choose}
@@ -26,6 +27,7 @@ need.
 | Read and write registers and memories from a PC | Etherbone master |
 | Debug a SoC with LiteX host tools or LiteScope | Etherbone master |
 | Stream samples or data to a fixed host | UDP streamer |
+| The same, received without copies, or sent without loss and without pacing | RoCEv2 streamer |
 | Several peers, per-packet addresses and ports | Raw UDP port |
 | Ports chosen at run time in a standalone core | Raw port or streamer with dynamic pins |
 
@@ -202,6 +204,101 @@ The Arty bench target shows a small use: a streamer on port 6000 drives the LEDs
 bytes, and `bench/test_udp_streamer.py --leds` exercises it from the host. The part that would send
 the switch values is disabled in the target, so `--switches` receives nothing.
 
+## RoCEv2 streamer {#fe-rocev2}
+
+The RoCEv2 streamer carries the same two data streams as the UDP streamer, as RDMA SEND messages
+(RoCEv2: the InfiniBand transport over UDP port 4791). The host uses the RDMA verbs: its adapter
+writes the received messages in the buffers of the application and sends from them, without the
+socket layer.
+
+It is a small subset of RoCEv2, made for streams:
+
+- There is no connection manager and no memory region: only SENDs. The queue pairs are static.
+  The host creates its queue pairs, connects them by hand to the queue pair number of the core
+  and gives its own numbers to the core, in registers.
+- The core does not send again: its TX uses an Unreliable Connection queue pair.
+
+| Direction | Queue pair of the host | A lost packet |
+|-------------------|-------------------------------|--------------------------------------------|
+| TX, core to host | Unreliable Connection | Its message is dropped by the adapter |
+| RX, `uc` mode | Unreliable Connection | The rest of its message is dropped by the core |
+| RX, `rc` mode | Reliable Connection | Sent again by the adapter |
+
+The RX mode is the `rx_mode` parameter.
+
+The streamer takes the port 4791 of the UDP crossbar: the other ports, Etherbone included, stay
+usable. The datapath is 32 or 64 bits wide.
+
+### Transmit {#fe-rocev2-tx}
+
+The `sink` stream is cut in messages, and each message in packets of `pmtu` bytes of payload,
+the path MTU the host gives to its queue pair (256 to 4096; 1024 fits in standard frames).
+
+A message ends on `last`, or after `tx_max_message_length` bytes. A stream without `last` must
+set this length: the adapter gives a buffer to the application when its message ends, and the
+buffers posted by the application must hold a message.
+
+A packet leaves when it is complete in the TX FIFO (`tx_fifo_depth` words, two packets by
+default). The core generates the ICRC of the packets it sends, which the adapters check.
+
+While `tx_enable` is low the stream is dropped, with what the FIFO holds. The first message sent
+after the enable therefore starts with the first word given after it, on the first sequence
+number: a stream of frames restarts on a frame when its source restarts with the enable.
+
+### Receive {#fe-rocev2-rx}
+
+The `source` stream gives the messages sent to the queue pair number of the core: `first` on the
+first word of a message, `last` on the last one.
+
+`room` tells the core that `source` can take a whole packet. It is sampled when a packet arrives,
+so that a slow consumer does not stall the UDP port, and with it the receive path of the core:
+
+- With `rx_mode="uc"`, a packet that arrives without room is dropped, with the rest of its
+  message. The words of the message already given stay given, without `last`.
+- With `rx_mode="rc"`, the core answers RNR NAK: the adapter waits and sends the packet again.
+  The stream is then lossless and paced by the consumer, which UDP cannot do. The core also
+  acknowledges the packets and asks again for the ones that are missing.
+
+The ICRC of the received packets is removed but not checked: the frame check sequence of the MAC
+already covers them on the link.
+
+### Settings {#fe-rocev2-settings}
+
+With `with_csr`, the streamer has these registers. The sequence numbers are loaded while the
+direction is disabled.
+
+| Register | Role |
+|-------------------|---------------------------------------------------------------------|
+| `control` | `tx_enable`, `rx_enable` |
+| `ip_address` | IP address of the host |
+| `tx_dest_qp`, `tx_psn` | TX: queue pair number of the host, first packet sequence number |
+| `rx_qp` | RX: queue pair number of the core, the one the host sends to |
+| `rx_dest_qp`, `rx_psn` | RX, Reliable Connection: queue pair number of the host for the ACKs, first sequence number expected |
+| `rx_rnr_timer` | RX, Reliable Connection: wait asked to the adapter by an RNR NAK (code 1: 10 µs) |
+| `pmtu` | Path MTU of the build, in bytes: the one to give to the queue pairs |
+| `tx_packets`, `rx_packets` | Packets sent and taken |
+| `rx_psn_errors`, `rx_no_room` | Packets dropped: out of sequence, no room |
+
+On the host, the queue pairs go to Ready To Receive, and Ready To Send for the one that sends,
+with `ibv_modify_qp`: the destination is the IPv4-mapped address of the core
+(`::ffff:192.168.1.50`) with the RoCEv2 entry of the GID table of the adapter, and the path MTU
+is `pmtu`. The core answers the ARP request the host makes for it. A Reliable Connection queue
+pair is given an RNR retry count of 7, which means no limit.
+
+Two fields of the packets matter to the adapters, beyond the ICRC. They were found with a
+ConnectX-4 Lx, which counts the packets that lack them as received and delivers none, without an
+error counter:
+
+- The IP header has Don't Fragment set, as the IP layer of the core sends it
+  ([ARP, IP, ICMP, UDP, DHCP and IGMP](#ip-stack)).
+- The BTH has its migration bit (MigReq) set, as the adapter sends it. The core sets it; whether
+  the adapter needs it was not checked alone.
+
+A capture on the network interface of the host does not show the RoCEv2 packets: the adapter
+takes them before the network stack. The counters of the adapter do
+(`/sys/class/infiniband/<device>/ports/1/hw_counters`), and so do the packet counters of the
+core.
+
 ## Raw UDP ports {#fe-raw}
 
 A raw port is a UDP user port with nothing on top: user logic drives and reads the fields of
@@ -255,6 +352,7 @@ of a PHY.
 |-----------------------------------|-------------------------------|----------------------------|
 | `frontend/etherbone.py` | `LiteEthEtherbone` | Etherbone master and slave |
 | `frontend/stream.py` | `LiteEthUDPStreamer` | UDP streamer and its two halves |
+| `frontend/rocev2.py` | `LiteEthRoCEv2` `Streamer` | RoCEv2 streamer: TX, RX and packet builder |
 | `gen.py` | `UDPCore` | Generator streamer and raw ports |
 | `test_etherbone.py` | | Host test of Etherbone (`bench/`) |
 | `test_udp_streamer.py` | | Host test of the Arty streamer (`bench/`) |

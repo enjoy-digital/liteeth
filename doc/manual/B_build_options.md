@@ -183,6 +183,7 @@ buffered by default (`True`), unlike those of the MAC alone.
 |-----------------------------------|---------------------------------------------------------------------|
 | `LiteEthEtherbone` | `udp`, `udp_port`, `mode="master"` or `"slave"`, `buffer_depth=4`, `cd="sys"` |
 | `LiteEthUDPStreamer` | `udp`, `ip_address`, `udp_port`, `data_width=8`, `rx_fifo_depth=64`, `tx_fifo_depth=64`, `with_broadcast=True`, `cd="sys"`, `with_be=False`, `tx_max_packet_length=None` |
+| `LiteEthRoCEv2Streamer` | `udp`, `local_ip_address`, `data_width=64`, `pmtu=1024`, `tx_fifo_depth=None`, `tx_max_message_length=None`, `rx_mode="uc"` or `"rc"`, `with_be=False`, `with_csr=False` |
 | `udp.crossbar.get_port` | `udp_port`, `dw=8`, `cd="sys"`, `depth=None`, `tx_buffer_depth=None` |
 | `LiteEthDHCP` | `udp_port` (a 32-bit user port), `sys_clk_freq`, `timeout=1` second |
 | `LiteEthPTP` | `event_port`, `general_port`, `sys_clk_freq`, `timeout=1.0`, `announce_timeout=None`, `require_announce=False`, `unicast_delay_req=False` |

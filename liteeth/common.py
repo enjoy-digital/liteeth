@@ -149,6 +149,41 @@ udp_header_fields = {
 }
 udp_header = Header(udp_header_fields, udp_header_length, swap_field_bytes=True)
 
+# RoCEv2 Constants/Header --------------------------------------------------------------------------
+
+rocev2_udp_port   = 4791
+rocev2_icrc_length = 4
+
+# Base Transport Header (InfiniBand Architecture Specification Volume 1, 9.2).
+rocev2_bth_length = 12
+rocev2_bth_fields = {
+    "opcode":  HeaderField(0,  0,  8),
+    "se":      HeaderField(1,  7,  1), # Solicited Event.
+    "migreq":  HeaderField(1,  6,  1), # Migration state: 1 (migrated), as the adapters send it.
+    "pad":     HeaderField(1,  4,  2), # Pad Count.
+    "pkey":    HeaderField(2,  0, 16),
+    "dest_qp": HeaderField(5,  0, 24),
+    "ack_req": HeaderField(8,  7,  1),
+    "psn":     HeaderField(9,  0, 24),
+}
+rocev2_bth_header = Header(rocev2_bth_fields, rocev2_bth_length, swap_field_bytes=True)
+
+# Opcode: transport (3 MSBs) + operation (5 LSBs).
+rocev2_transport_rc = 0b000
+rocev2_transport_uc = 0b001
+rocev2_op_send_first  = 0x00
+rocev2_op_send_middle = 0x01
+rocev2_op_send_last   = 0x02
+rocev2_op_send_only   = 0x04
+rocev2_op_acknowledge = 0x11
+
+# ACK Extended Transport Header syndromes (9.7.5.1.1): the 4 bytes of the AETH are the syndrome
+# and the 24-bit Message Sequence Number.
+rocev2_aeth_length       = 4
+rocev2_aeth_ack          = 0x1f # ACK, credits not used.
+rocev2_aeth_rnr_nak      = 0x20 # RNR NAK, 5 LSBs: timer.
+rocev2_aeth_nak_sequence = 0x60 # NAK, PSN Sequence Error.
+
 # Etherbone Constants/Header -----------------------------------------------------------------------
 
 etherbone_magic                = 0x4e6f
@@ -326,6 +361,25 @@ def eth_etherbone_mmap_description(dw):
         ("be",      dw//8),
         ("data",       dw)
     ]
+    return EndpointDescription(payload_layout, param_layout)
+
+# RoCEv2
+def eth_rocev2_bth_description(dw):
+    param_layout = rocev2_bth_header.get_layout()
+    payload_layout = [("data", dw), ("be", dw//8)]
+    return EndpointDescription(payload_layout, param_layout)
+
+def eth_rocev2_user_description(dw):
+    param_layout = [
+        ("opcode",      8),
+        ("pad",         2),
+        ("ack_req",     1),
+        ("dest_qp",    24),
+        ("psn",        24),
+        ("ip_address", 32),
+        ("length",     16), # Payload length in bytes (with padding, without BTH and ICRC).
+    ]
+    payload_layout = [("data", dw), ("be", dw//8)]
     return EndpointDescription(payload_layout, param_layout)
 
 # TTY / Stream
