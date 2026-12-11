@@ -535,6 +535,13 @@ upar_write_driver(0x908868,0x00707120) # q1.release_ln
 """,
 }
 
+# Hardware word aligner off: _serdes_toml regenerated with word_align_enable = false for the lane
+# changes only its PCS cfg_fpcs write (bit 2 set).
+_serdes_word_align_off = {
+    0 : ("upar_write_driver(0x909068,0x000001FB)", "upar_write_driver(0x909068,0x000001FF)"),
+    1 : ("upar_write_driver(0x909268,0x000001FB)", "upar_write_driver(0x909268,0x000001FF)"),
+}
+
 _serdes_toml = """\
 # GW5AST-138B Q1 lane {lane}: 100 MHz REFCLK1, 1.25 Gb/s, raw 10-bit PCS.
 # Source for the embedded CSR configuration; see doc/gw5_1000basex.md for regeneration.
@@ -543,6 +550,8 @@ device = "GW5AST-138"
 [q0]
 por_toggle_by_fabric = false
 pd_toggle_by_fabric = false
+cmu0_reset_by_fabric = false
+cmu1_reset_by_fabric = false
 ref_pad0_freq = "0M"
 quad_clk_to_mac_sel = "CM0"
 mac_quad_clk_sel = "Q0"
@@ -572,6 +581,7 @@ enable = false
 loopBack = "OFF"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 pcs_tx_clk_src = 0
 width_mode = 10
 chbond_clk_src = "lane"
@@ -595,6 +605,7 @@ enable = false
 loopBack = "OFF"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 pcs_tx_clk_src = 0
 width_mode = 10
 chbond_clk_src = "lane"
@@ -618,6 +629,7 @@ enable = false
 loopBack = "OFF"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 pcs_tx_clk_src = 0
 width_mode = 10
 chbond_clk_src = "lane"
@@ -641,6 +653,7 @@ enable = false
 loopBack = "OFF"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 pcs_tx_clk_src = 0
 width_mode = 10
 chbond_clk_src = "lane"
@@ -656,6 +669,8 @@ cpll_ref_sel = 0
 [q1]
 por_toggle_by_fabric = false
 pd_toggle_by_fabric = false
+cmu0_reset_by_fabric = false
+cmu1_reset_by_fabric = false
 enable = true
 quad_clk_to_mac_sel = "CM0"
 mac_quad_clk_sel = "Q0"
@@ -714,6 +729,7 @@ chbond_mst_sel = "q1.ln{lane}"
 ctc_mst_sel = "q1.ln{lane}"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 rx_bit_invert = false
 rx_byte_invert = false
 rx_data_manipulation_enable = false
@@ -773,6 +789,7 @@ chbond_mst_sel = "q1.ln{other_lane}"
 ctc_mst_sel = "q1.ln{other_lane}"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 rx_bit_invert = false
 rx_byte_invert = false
 rx_data_manipulation_enable = false
@@ -820,6 +837,7 @@ enable = false
 loopBack = "OFF"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 pcs_tx_clk_src = 0
 width_mode = 10
 rx_bit_invert = false
@@ -879,6 +897,7 @@ enable = false
 loopBack = "OFF"
 pcs_rx_reset_by_fabric = true
 pcs_tx_reset_by_fabric = true
+cpll_reset_by_fabric = false
 pcs_tx_clk_src = 0
 width_mode = 10
 rx_bit_invert = false
