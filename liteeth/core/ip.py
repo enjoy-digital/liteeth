@@ -171,7 +171,9 @@ class LiteEthIPTX(LiteXModule):
             packetizer.sink.version.eq(0x4),     # ipv4
             packetizer.sink.ihl.eq(ipv4_header.length//4),
             packetizer.sink.identification.eq(0),
-            packetizer.sink.flags_offset.eq(0),  # No fragmentation (DF not set).
+            # Not fragmented, and not to be: with DF the constant identification is allowed
+            # (RFC 6864), and RoCEv2 adapters drop the packets without it.
+            packetizer.sink.flags_offset.eq(ipv4_df_flag),
             # TTL: 1 for IGMP (RFC 2236: reports are link-local), 128 otherwise.
             packetizer.sink.ttl.eq(Mux(sink.protocol == igmp_protocol, 1, 0x80)),
             packetizer.sink.sender_ip.eq(ip_address),

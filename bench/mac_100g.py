@@ -37,7 +37,8 @@ def frame(number, length, transmit=False):
     data = payload(number, length)
     source_ip = IP_ADDRESS if transmit else PEER_IP
     target_ip = 0xc0a801ff if transmit else IP_ADDRESS
-    ip = struct.pack("!BBHHHBBHII", 0x45, 0, 28 + length, 0, 0, 0x80, 17, 0, source_ip, target_ip)
+    flags = 0x4000 if transmit else 0 # The core sends with Don't Fragment.
+    ip = struct.pack("!BBHHHBBHII", 0x45, 0, 28 + length, 0, flags, 0x80, 17, 0, source_ip, target_ip)
     total = sum(struct.unpack("!10H", ip))
     while total >> 16:
         total = (total & 0xffff) + (total >> 16)

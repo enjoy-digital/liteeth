@@ -122,6 +122,7 @@ ipv4_header_fields = {
 }
 ipv4_header = Header(ipv4_header_fields, ipv4_header_length, swap_field_bytes=True)
 ipv4_mf_offset_mask = 0x3fff # More Fragments flag + Fragment Offset.
+ipv4_df_flag        = 0x4000 # Don't Fragment flag.
 
 # ICMP Constants/Header ----------------------------------------------------------------------------
 
