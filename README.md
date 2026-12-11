@@ -64,6 +64,7 @@ Core:
 Frontend:
   - Etherbone (Wishbone over UDP: Slave or Master support).
   - UDP Streaming (streamer and raw ports).
+  - RoCEv2 Streaming (RDMA SEND messages to/from a host RDMA adapter).
   - AXI-Stream adapter for frame-oriented hardware MACs (e.g. UltraScale+ CMAC).
 
 [> Documentation
