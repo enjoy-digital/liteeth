@@ -46,6 +46,8 @@ class PacketDropFIFO(LiteXModule):
         rd_ptr     = Signal(addr_bits + 1) # Next word to fetch out of the memory.
         out_valid  = Signal()              # rd_port.dat_r holds a fetched word.
         used       = Signal(addr_bits + 1)
+        self.level = used
+        self.param_level = param_fifo.level
         full       = Signal()
         overflow   = Signal()              # This packet has already lost a word.
         invalid    = Signal()              # This packet has been explicitly discarded.

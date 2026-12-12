@@ -97,6 +97,8 @@ class LiteEthMAC(LiteXModule):
             sys_clk_freq           = sys_clk_freq,
         )
         self.csrs = []
+        self._pause_tx_link = None
+        self._pause_control = None
 
         # Crossbar Mode.
         # --------------
@@ -105,8 +107,8 @@ class LiteEthMAC(LiteXModule):
             self.crossbar     = LiteEthMACCrossbar(dw, with_pipelining=pipelined)
             self.packetizer   = LiteEthMACPacketizer(dw)
             self.depacketizer = LiteEthMACDepacketizer(dw)
+            self._pause_tx_link = (self.crossbar.master.source, self.packetizer.sink)
             self.comb += [
-                self.crossbar.master.source.connect(self.packetizer.sink),
                 self.packetizer.source.connect(self.core.sink),
                 self.core.source.connect(self.depacketizer.sink),
             ]
@@ -172,6 +174,59 @@ class LiteEthMAC(LiteXModule):
         # FullMemoryWE splits memory into 8-bit blocks to ensure proper block RAM inference on most FPGAs.
         # On some (e.g., ECP5/Yosys), this isn't needed and can increase memory usage.
         return FullMemoryWE()(interface)
+
+    def add_pause(self, mac_address, clk_freq, line_rate=1e9):
+        """Enable optional 1/10 Gb/s PAUSE on a hardware crossbar MAC.
+
+        Drive ``pause.request`` in sys from application/FIFO pressure.
+        Watermarks and PHY advertisement remain the integrator's policy.
+        """
+        if self._pause_tx_link is None:
+            raise ValueError("PAUSE requires a hardware crossbar MAC")
+        dw = len(self._pause_tx_link[0].data)
+        if dw not in (32, 64):
+            raise ValueError("PAUSE requires a 32-bit or 64-bit MAC")
+        if self._pause_control is not None:
+            raise ValueError("PAUSE already enabled")
+        if line_rate not in (1e9, 10e9):
+            raise ValueError("PAUSE supports fixed 1 Gb/s or 10 Gb/s links")
+        if not self.core.with_store_and_forward:
+            raise ValueError("PAUSE requires complete-frame buffering before the PHY")
+        tx = self.core.tx_datapath
+        phy_dw = len(tx.pipeline[-1].sink.data)
+        if phy_dw != {1e9: 8, 10e9: 64}[line_rate]:
+            raise ValueError("PAUSE requires an 8-bit PHY at 1 Gb/s or a 64-bit PHY at 10 Gb/s")
+        if not hasattr(self.core, "preamble_crc"):
+            raise ValueError("PAUSE requires MAC-owned preamble and CRC insertion")
+
+        from migen.genlib.cdc import MultiReg
+        from liteeth.mac.gap import LiteEthMACGap
+        from liteeth.mac.pause import LiteEthMACPause, LiteEthMACPausePHY, pause_command_description
+
+        self.pause = pause = LiteEthMACPause(mac_address, clk_freq, line_rate=line_rate, dw=dw)
+        control_port = self.crossbar.get_port(0x8808, dw=dw)
+        self.comb += control_port.source.connect(pause.control_sink)
+        self._pause_control = True
+        index = next((i for i, stage in enumerate(tx.pipeline) if isinstance(stage, LiteEthMACGap)),
+                     len(tx.pipeline) - 1)
+        tx.pause = tx.to_cd(LiteEthMACPausePHY(mac_address, dw=phy_dw), "eth_tx")
+        tx.pipeline.insert(index, tx.pause)
+        self.pause_cdc = stream.ClockDomainCrossing(pause_command_description(),
+            cd_from="sys", cd_to="eth_tx", depth=4)
+        self.comb += [
+            pause.command_source.connect(self.pause_cdc.sink),
+            self.pause_cdc.source.connect(tx.pause.control_sink),
+        ]
+        self.specials += MultiReg(pause.remote_active, tx.pause.remote_active, odomain="eth_tx")
+        return pause
+
+    def do_finalize(self):
+        if self._pause_tx_link is not None:
+            source, sink = self._pause_tx_link
+            if self._pause_control is None:
+                self.comb += source.connect(sink)
+            else:
+                self.comb += [source.connect(self.pause.sink), self.pause.source.connect(sink)]
 
     def get_csrs(self):
         return self.csrs

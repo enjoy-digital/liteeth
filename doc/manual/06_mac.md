@@ -18,7 +18,8 @@ frame format is explained in [Ethernet in a nutshell](#ethernet-primer).
 | Default MTU | 1530 bytes (`eth_mtu_default`), 9022 with jumbo frames |
 | CPU buffers | 2 RX and 2 TX slots of 2048 bytes by default |
 | Counters | Preamble errors, CRC errors, store-and-forward drops |
-| Not handled | VLAN tags, pause frames, address filtering outside the hybrid mode |
+| Optional flow control | IEEE 802.3x PAUSE on 32/64-bit hardware MACs at 1/10 Gb/s |
+| Not handled | VLAN tags, address filtering outside the hybrid mode |
 
 ## Interfaces {#mac-interfaces}
 
@@ -91,6 +92,23 @@ The stages, in order:
 The checkers mark bad frames but do not remove them. The software MAC drops them; in the hardware
 stack, each layer looks at `error` at the end of a packet (see [Errors](#arch-errors)). The three
 counters reach `sys` through pulse synchronizers.
+
+## PAUSE flow control {#mac-pause}
+
+Call `LiteEthMAC.add_pause(mac_address, clk_freq)` to enable optional IEEE 802.3x flow control.
+It defaults to a fixed full-duplex 1 Gb/s link; pass `line_rate=10e9` for 10 GbE.
+It requires a 32-bit or 64-bit crossbar MAC, an 8-bit PHY stream at 1 Gb/s or a 64-bit PHY stream
+at 10 Gb/s, store-and-forward buffering, and MAC-owned preamble and CRC insertion.
+The timer and refresh interval scale with link rate. XGMII retains its PHY-owned gap/DIC handling.
+
+Received PAUSE frames hold new ordinary transmissions at the wire boundary without interrupting
+the active frame. A zero-quanta command resumes transmission. Driving the returned module's
+`request` signal sends PAUSE while the application is congested and a resume when pressure clears.
+Control frames bypass the ordinary TX queue and remain able to transmit while it is paused.
+The application supplies watermarks, buffer headroom, and PHY flow-control advertisement.
+
+See the repository's `doc/flow_control.md` integration guide for clock domains, FIFO occupancy
+hooks, counters, refresh timing, and supported configurations.
 
 ## Software MAC {#mac-wishbone}
 

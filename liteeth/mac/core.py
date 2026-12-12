@@ -352,10 +352,11 @@ class LiteEthMACCore(LiteXModule):
                     self.pipeline.append(rx_buffer)
 
                 rx_packet_fifo = PacketDropFIFO(eth_phy_description(dw),
-                    payload_depth = eth_packet_fifo_depth(eth_mtu, dw),
+                    payload_depth = getattr(phy, "rx_packet_fifo_depth", eth_packet_fifo_depth(eth_mtu, dw)),
+                    param_depth = getattr(phy, "rx_packet_fifo_param_depth", 4),
                 )
                 rx_packet_fifo = ClockDomainsRenamer("eth_rx")(rx_packet_fifo)
-                self.submodules += rx_packet_fifo
+                self.packet_fifo = rx_packet_fifo
                 self.pipeline.append(rx_packet_fifo)
 
                 # Synchronize the drop count to sys.
