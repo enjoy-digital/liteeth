@@ -8,12 +8,73 @@ import unittest
 
 from litex.gen.sim import *
 
+from migen import Record
+
 from liteeth.phy.ecp5rgmii import (
+    LiteEthPHYRGMII,
     LiteEthRGMIILinkState,
+    LiteEthRGMIIRXClockSpeedDetect,
     LiteEthRGMIIRXDatapath,
     LiteEthRGMIITXClock,
     LiteEthRGMIITXDatapath,
 )
+
+
+class TestECP5RGMIIRXClockSpeedDetect(unittest.TestCase):
+    sys_clk_period = 20 # 50MHz.
+
+    def measure(self, rx_clk_period, window_bits=10, windows=4):
+        dut  = LiteEthRGMIIRXClockSpeedDetect(sys_clk_freq=1e9/self.sys_clk_period, window_bits=window_bits)
+        seen = []
+
+        def generator():
+            for _ in range(windows*2**window_bits):
+                yield
+            seen.append(((yield dut.link_up), (yield dut.speed),
+                (yield dut.status.fields.link_status), (yield dut.status.fields.clock_speed)))
+
+        run_simulation(dut, {"sys": [generator()]},
+            clocks={"sys": self.sys_clk_period, "eth_rx": rx_clk_period})
+        return seen[0]
+
+    def test_rx_clock_speeds(self):
+        for rx_clk_period, speed in [(8, 0b10), (40, 0b01), (400, 0b00)]:
+            with self.subTest(rx_clk_period=rx_clk_period):
+                self.assertEqual(self.measure(rx_clk_period), (1, speed, 1, speed))
+
+    def test_rx_clock_tolerance(self):
+        # +-20% around the nominal clocks still decodes the same speed.
+        for rx_clk_period, speed in [(7, 0b10), (10, 0b10), (34, 0b01), (48, 0b01), (340, 0b00), (480, 0b00)]:
+            with self.subTest(rx_clk_period=rx_clk_period):
+                self.assertEqual(self.measure(rx_clk_period)[:2], (1, speed))
+
+    def test_slow_or_stopped_rx_clock_is_link_down(self):
+        # 250kHz, and a clock that never ticks during the run.
+        for rx_clk_period in (4000, 10**9):
+            with self.subTest(rx_clk_period=rx_clk_period):
+                self.assertEqual(self.measure(rx_clk_period)[0], 0)
+
+
+class TestECP5RGMIIPHY(unittest.TestCase):
+    def pads(self):
+        clock_pads = Record([("tx", 1), ("rx", 1)])
+        pads       = Record([("rst_n", 1), ("tx_ctl", 1), ("tx_data", 4), ("rx_ctl", 1), ("rx_data", 4)])
+        return clock_pads, pads
+
+    def test_rx_clk_speed_detect_elaborates(self):
+        phy = LiteEthPHYRGMII(*self.pads(), with_rx_clk_speed_detect=True, sys_clk_freq=50e6)
+        phy.get_fragment()
+        self.assertTrue(hasattr(phy, "rx_speed"))
+        self.assertTrue(hasattr(phy, "tx_gap_cycles"))
+        self.assertFalse(hasattr(phy.rx, "inband_status"))
+
+    def test_rx_clk_speed_detect_needs_sys_clk_freq(self):
+        with self.assertRaises(AssertionError):
+            LiteEthPHYRGMII(*self.pads(), with_rx_clk_speed_detect=True)
+
+    def test_dynamic_link_still_needs_inband_status(self):
+        with self.assertRaises(AssertionError):
+            LiteEthPHYRGMII(*self.pads(), with_inband_status=False, with_dynamic_link=True)
 
 
 class TestECP5RGMIIDynamicSpeed(unittest.TestCase):
