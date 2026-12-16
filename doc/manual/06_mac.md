@@ -275,6 +275,7 @@ is in development; see [BASE-R PHYs](#baser-phys).
 | `tx_fifo_depth` | 0 | Frames buffered after the TX slots |
 | `with_store_and_forward` | `"auto"` | PHY-side whole-frame FIFOs |
 | `sys_clk_freq` | `None` | `sys` clock for the `"auto"` heuristic, from the SoC when absent |
+| `with_pipelining` | `"auto"` | Register stages on the PHY clock paths, see [Pipelining](#arch-pipelining) |
 
 The core classes pass their own values: `LiteEthIPCore` and `LiteEthUDPIPCore` enable buffered
 crossings by default and set `hw_mac` to the core's MAC address.

@@ -164,6 +164,7 @@ the chapters of Part III.
 | `tx_cdc_buffered`, `rx_cdc_buffered` | `False` | Register stage after the crossing FIFOs |
 | `eth_mtu` | 1530 | Largest frame, in bytes |
 | `with_store_and_forward` | `auto` | Whole-frame buffering; `auto` decides from the rates |
+| `with_pipelining` | `auto` | Register stages for timing; `auto` decides from the PHY clock |
 
 `LiteEthIPCore` and `LiteEthUDPIPCore` take `phy`, `mac_address`, `ip_address` and `clk_freq`,
 then the parameters below; they pass the MAC ones through. Their clock-domain crossing FIFOs are

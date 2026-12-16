@@ -24,7 +24,13 @@ from litex.soc.interconnect.packet import Header, HeaderField
 eth_pipelining_clk_freq = 200e6
 
 def eth_needs_pipelining(phy):
-    """True if a PHY's receive clock is fast enough to need the extra pipeline stages."""
+    """True if a PHY's receive clock is fast enough to need the extra pipeline stages.
+
+    A PHY can decide itself with a with_mac_pipelining attribute (ex a 125MHz RGMII PHY on a slow
+    FPGA that does not close timing without the stages).
+    """
+    if hasattr(phy, "with_mac_pipelining"):
+        return phy.with_mac_pipelining
     return getattr(phy, "rx_clk_freq", 0) > eth_pipelining_clk_freq
 
 
