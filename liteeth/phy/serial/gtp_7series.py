@@ -155,8 +155,12 @@ class GTPRxInit(Module):
         rx_pma_reset_done = Signal()
         self.specials += MultiReg(self.rx_pma_reset_done, rx_pma_reset_done)
 
-        drpvalue = Signal(16)
-        drpmask  = Signal()
+        # Original DRP 0x011 value, captured on the first sequence after configuration and kept
+        # across resets: a reset between the masked write and the restore would otherwise leave the
+        # masked value in the GTP, read back as the original by every later sequence.
+        drpvalue       = Signal(16, reset_less=True)
+        drpvalue_valid = Signal(reset_less=True)
+        drpmask        = Signal()
         self.comb += [
             self.drpaddr.eq(0x011),
             If(drpmask,
@@ -187,7 +191,10 @@ class GTPRxInit(Module):
         fsm.act("DRP_READ_WAIT",
             rx_reset.eq(1),
             If(self.drprdy,
-                NextValue(drpvalue, self.drpdo),
+                If(~drpvalue_valid,
+                    NextValue(drpvalue,       self.drpdo),
+                    NextValue(drpvalue_valid, 1),
+                ),
                 NextState("DRP_MOD_ISSUE")
             )
         )
