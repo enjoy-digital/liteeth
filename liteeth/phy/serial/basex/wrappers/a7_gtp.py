@@ -8,7 +8,7 @@
 
 from migen import *
 from migen.genlib.resetsync import AsyncResetSynchronizer
-from migen.genlib.cdc import PulseSynchronizer
+from migen.genlib.cdc import PulseSynchronizer, MultiReg
 
 from litex.gen import *
 
@@ -19,6 +19,39 @@ from liteeth.phy.serial.gtp_7series import *
 from liteeth.phy.serial.basex.pcs import *
 
 from liteeth.phy.serial.basex.pma.gtp_7series import PMA_A7_GTP_BASEX
+
+# Link Down Reset ----------------------------------------------------------------------------------
+
+class LinkDownReset(LiteXModule):
+    """Pulse a PHY reset when the link stays down for ``timeout`` seconds, then wait again.
+
+    The PCS restarts autonegotiation by itself, but a transceiver can come up in a state that only
+    its reset clears (seen on Artix-7 GTP after the link partner power-cycled). ``link_up`` may be in
+    any clock domain; ``reset`` and ``count`` are in sys.
+    """
+    def __init__(self, link_up, sys_clk_freq, timeout=2.0, pulse_time=1e-3):
+        self.reset = Signal()
+        self.count = Signal(32) # Resets issued.
+
+        # # #
+
+        link_up_sys = Signal()
+        self.specials += MultiReg(link_up, link_up_sys)
+        self.timer = timer = WaitTimer(int(timeout*sys_clk_freq))
+        pulse_cycles   = max(int(pulse_time*sys_clk_freq), 1)
+        pulse          = Signal(max=pulse_cycles + 1)
+        self.comb += [
+            timer.wait.eq(~link_up_sys & (pulse == 0)),
+            self.reset.eq(pulse != 0),
+        ]
+        self.sync += [
+            If(pulse != 0,
+                pulse.eq(pulse - 1)
+            ).Elif(timer.done,
+                pulse.eq(pulse_cycles),
+                self.count.eq(self.count + 1),
+            )
+        ]
 
 # A7_1000BASEX PHY ---------------------------------------------------------------------------------
 
@@ -41,6 +74,9 @@ class A7_1000BASEX(LiteXModule):
         rx_cm_type     = "PLL",
         rx_cm_buf_type = "BUFG",
         rx_polarity    = 0,
+
+        # Link Parameters.
+        link_down_reset_time = None, # Reset the PHY when the link stays down this long (s).
     ):
         pcs_kwargs = {} if pcs_kwargs is None else dict(pcs_kwargs)
         pcs_kwargs.setdefault("eth_tx_clk_freq", self.tx_clk_freq)
@@ -86,6 +122,11 @@ class A7_1000BASEX(LiteXModule):
             pma.restart.eq(pcs.restart),
         ]
 
+        # Link Down Reset: optional, the PHY reset is also driven by the CSR (with_csr).
+        self.link_down_reset = None
+        if link_down_reset_time is not None:
+            self.link_down_reset = LinkDownReset(pcs.link_up, sys_clk_freq, timeout=link_down_reset_time)
+
         # Preserve public handles without registering the PMA's submodules twice.
         for name in (
             "cd_eth_tx", "cd_eth_rx", "cd_eth_tx_half", "cd_eth_rx_half",
@@ -95,10 +136,19 @@ class A7_1000BASEX(LiteXModule):
             object.__setattr__(self, name, getattr(pma, name))
         if with_csr:
             self.add_csr()
+        elif self.link_down_reset is not None:
+            self.comb += self.reset.eq(self.link_down_reset.reset)
 
     def add_csr(self):
         self._reset = CSRStorage(description="PHY reset.")
-        self.comb += self.reset.eq(self._reset.storage)
+        if self.link_down_reset is None:
+            self.comb += self.reset.eq(self._reset.storage)
+        else:
+            self._link_resets = CSRStatus(32, description="PHY resets issued because the link stayed down.")
+            self.comb += [
+                self.reset.eq(self._reset.storage | self.link_down_reset.reset),
+                self._link_resets.status.eq(self.link_down_reset.count),
+            ]
 
     def do_finalize(self):
         # Keep this hook for targets that customize gtp_params during finalization.
