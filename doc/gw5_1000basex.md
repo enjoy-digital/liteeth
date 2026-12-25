@@ -76,6 +76,12 @@ the lane's `cfg_fpcs` write (0x1FB to 0x1FF), which `GW5SerDes` applies. Sharing
 another IP requires a combined configuration.
 The board target therefore rejects simultaneous 1000BASE-X and PCIe use.
 
+`GW5_1000BASEX(..., sys_clk_freq=..., link_down_reset_time=2.0)` resets the
+PHY when the PCS link stays down for that time (off by default), as
+`A7_1000BASEX` does: after the link partner resets, the lane can stay with the
+CDR locked but the comma aligner unaligned until a PHY reset. With the CSRs,
+`link_resets` counts these resets.
+
 ## Tang Mega 138K Pro
 
 With the corresponding LiteX-Boards target support and LiteX Gowin

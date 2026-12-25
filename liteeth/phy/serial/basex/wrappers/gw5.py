@@ -17,6 +17,7 @@ from liteeth.phy.serial.basex.pcs import PCS
 from liteeth.phy.serial.gw5_serdes import gw5_check_lane
 from liteeth.phy.serial.basex.pma.gw5_config import _serdes_csr, _serdes_toml
 from liteeth.phy.serial.basex.pma.gw5 import GW5SerDes
+from liteeth.phy.serial.basex.wrappers.a7_gtp import LinkDownReset
 
 # GW5 1000BASE-X PHY --------------------------------------------------------------------------------
 
@@ -34,7 +35,11 @@ class GW5_1000BASEX(LiteXModule):
     tx_clk_freq = 125e6
     rx_clk_freq = 125e6
 
-    def __init__(self, platform, with_csr=True, pcs_kwargs=None, lane=0):
+    def __init__(self, platform, with_csr=True, pcs_kwargs=None, lane=0,
+        sys_clk_freq=None, link_down_reset_time=None):
+        # link_down_reset_time: reset the PHY when the PCS link stays down this long (s), as the
+        # hardware comma aligner can stay unaligned after the link partner resets (needs
+        # sys_clk_freq). Off by default (None).
         gw5_check_lane(platform, lane, "GW5_1000BASEX")
 
         self.reset     = Signal()
@@ -49,8 +54,16 @@ class GW5_1000BASEX(LiteXModule):
         pcs_kwargs.setdefault("eth_tx_clk_freq", self.tx_clk_freq)
         self.pcs = pcs = PCS(lsb_first=True, **pcs_kwargs)
         self.link_up = pcs.link_up
+
+        # Link Down Reset: optional, the PHY reset is also driven by the CSR (with_csr).
+        self.link_down_reset = None
+        if link_down_reset_time is not None:
+            assert sys_clk_freq is not None
+            self.link_down_reset = LinkDownReset(pcs.link_up, sys_clk_freq, timeout=link_down_reset_time)
         if with_csr:
             self.add_csr()
+        elif self.link_down_reset is not None:
+            self.comb += self.reset.eq(self.link_down_reset.reset)
 
         # # #
 
@@ -108,6 +121,13 @@ class GW5_1000BASEX(LiteXModule):
             CSRField("aligned",  description="Receive comma alignment established."),
             CSRField("link_up",  description="PCS autonegotiation completed."),
         ])
-        self.comb += self.reset.eq(self._reset.fields.reset)
+        if self.link_down_reset is None:
+            self.comb += self.reset.eq(self._reset.fields.reset)
+        else:
+            self._link_resets = CSRStatus(32, description="PHY resets issued because the link stayed down.")
+            self.comb += [
+                self.reset.eq(self._reset.fields.reset | self.link_down_reset.reset),
+                self._link_resets.status.eq(self.link_down_reset.count),
+            ]
         self.specials += MultiReg(Cat(self.pll_lock, self.cdr_lock, self.aligned, self.link_up),
             self._status.status)
