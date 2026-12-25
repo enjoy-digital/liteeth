@@ -135,3 +135,41 @@ class TestGW51000BASEX(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGW51000BASEXLinkDownReset(unittest.TestCase):
+    def platform(self):
+        return SimpleNamespace(devicename="GW5AST-138B",
+            toolchain=SimpleNamespace(additional_tcl_commands=[]))
+
+    def test_off_by_default(self):
+        dut = GW5_1000BASEX(self.platform())
+        self.assertIsNone(dut.link_down_reset)
+        self.assertFalse(hasattr(dut, "_link_resets"))
+
+    def test_enabled_adds_the_watchdog_and_its_counter(self):
+        dut = GW5_1000BASEX(self.platform(), sys_clk_freq=50e6, link_down_reset_time=2.0)
+        self.assertIsNotNone(dut.link_down_reset)
+        self.assertTrue(hasattr(dut, "_link_resets"))
+
+    def test_enabled_without_csr_drives_the_phy_reset(self):
+        dut = GW5_1000BASEX(self.platform(), with_csr=False, sys_clk_freq=1e3,
+            link_down_reset_time=10e-3)
+        # Simulate without the SerDes primitive (its outputs stay low: link down).
+        serdes = dut.serdes
+        serdes._fragment.specials = {s for s in serdes._fragment.specials
+            if getattr(s, "of", None) != "GTR12_QUAD"}
+        resets = []
+
+        def bench():
+            for _ in range(40):
+                resets.append((yield dut.reset))
+                yield
+
+        top = Module()
+        top.submodules.dut = dut
+        top.clock_domains.cd_sys = ClockDomain("sys")
+        run_simulation(top, bench())
+        # Link down from reset: a PHY reset pulse once the timeout expired.
+        self.assertEqual(resets[:5], [0]*5)
+        self.assertIn(1, resets)
