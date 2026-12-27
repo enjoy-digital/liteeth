@@ -34,6 +34,11 @@ class LiteEthIPCore(LiteXModule):
         gateway_ip             = None,
         netmask                = None,
         with_store_and_forward = "auto",
+        nrxslots               = 2,
+        ntxslots               = 2,
+        rx_fifo_depth          = 0,
+        tx_fifo_depth          = 0,
+        with_preamble_crc      = True,
     ):
         # Parameters.
         # -----------
@@ -47,7 +52,6 @@ class LiteEthIPCore(LiteXModule):
             interface              = interface,
             endianness             = endianness,
             hw_mac                 = mac_address,
-            with_preamble_crc      = True,
             with_sys_datapath      = with_sys_datapath,
             tx_cdc_depth           = tx_cdc_depth,
             tx_cdc_buffered        = tx_cdc_buffered,
@@ -55,6 +59,11 @@ class LiteEthIPCore(LiteXModule):
             rx_cdc_buffered        = rx_cdc_buffered,
             eth_mtu                = eth_mtu,
             with_store_and_forward = with_store_and_forward,
+            nrxslots               = nrxslots,
+            ntxslots               = ntxslots,
+            rx_fifo_depth          = rx_fifo_depth,
+            tx_fifo_depth          = tx_fifo_depth,
+            with_preamble_crc      = with_preamble_crc,
             sys_clk_freq           = clk_freq,
         )
 
@@ -128,6 +137,11 @@ class LiteEthUDPIPCore(LiteEthIPCore):
         gateway_ip             = None,
         netmask                = None,
         with_store_and_forward = "auto",
+        nrxslots               = 2,
+        ntxslots               = 2,
+        rx_fifo_depth          = 0,
+        tx_fifo_depth          = 0,
+        with_preamble_crc      = True,
     ):
         # Parameters.
         # -----------
@@ -160,6 +174,11 @@ class LiteEthUDPIPCore(LiteEthIPCore):
             gateway_ip             = gateway_ip,
             netmask                = netmask,
             with_store_and_forward = with_store_and_forward,
+            nrxslots               = nrxslots,
+            ntxslots               = ntxslots,
+            rx_fifo_depth          = rx_fifo_depth,
+            tx_fifo_depth          = tx_fifo_depth,
+            with_preamble_crc      = with_preamble_crc,
         )
         # UDP.
         # ----

@@ -11,6 +11,7 @@ from litex.gen.sim import *
 from litex.soc.interconnect import stream
 
 from liteeth.common import *
+from liteeth.core import LiteEthIPCore, LiteEthUDPIPCore
 from liteeth.mac import LiteEthMACCoreCrossbar
 from liteeth.mac.common import LiteEthMACCrossbar
 from test.model import mac
@@ -75,6 +76,33 @@ class DUT(LiteXModule):
 # Test Hybrid MAC ----------------------------------------------------------------------------------
 
 class TestMACHybrid(unittest.TestCase):
+    def test_hybrid_mac_options(self):
+        def build_mac(core_cls, **kwargs):
+            phy = EndpointPair(32)
+            phy.dw = 32
+            dut = core_cls(phy=phy, mac_address=0x10e2d5000000, ip_address="192.168.1.50",
+                clk_freq=int(100e6), dw=32, interface="hybrid", eth_mtu=1024, **kwargs)
+            dut.get_fragment()
+            return dut.mac
+
+        for core_cls in (LiteEthIPCore, LiteEthUDPIPCore):
+            with self.subTest(core=core_cls.__name__, config="default"):
+                dut_mac = build_mac(core_cls)
+                self.assertEqual(dut_mac.rx_slots.value.value, 2)
+                self.assertEqual(dut_mac.tx_slots.value.value, 2)
+                self.assertFalse(hasattr(dut_mac, "packet_fifos"))
+                self.assertTrue(hasattr(dut_mac.core, "preamble_crc"))
+
+            with self.subTest(core=core_cls.__name__, config="custom"):
+                dut_mac = build_mac(core_cls, nrxslots=16, ntxslots=8,
+                    rx_fifo_depth=2, tx_fifo_depth=3, with_preamble_crc=False)
+                self.assertEqual(dut_mac.rx_slots.value.value, 16)
+                self.assertEqual(dut_mac.tx_slots.value.value, 8)
+                # Each FIFO slot stores one MTU in 32-bit words.
+                self.assertEqual(dut_mac.packet_fifos.rx_fifo.payload_fifo.depth, 2 * (1024 // 4))
+                self.assertEqual(dut_mac.packet_fifos.tx_fifo.payload_fifo.depth, 3 * (1024 // 4))
+                self.assertFalse(hasattr(dut_mac.core, "preamble_crc"))
+
     def test_rx_broadcast_valid_does_not_depend_on_own_ready(self):
         dut = DUT()
 
