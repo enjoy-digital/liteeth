@@ -442,8 +442,8 @@ class LiteEthPHYXGMIITX(LiteXModule):
                     # this cycle and the current deficit idle count, we might
                     # already be able to accept data in the next clock cycle.
                     If((next_ifg >= 2)
-                       | ((next_ifg == 1) & (last_packet_rem != 0)
-                          & (current_dic + last_packet_rem <= 3)),
+                       | ((next_ifg == 1) & (current_packet_rem != 0)
+                          & (current_dic + current_packet_rem <= 3)),
                         NextValue(sink.ready, 1),
                     ).Else(
                         NextValue(sink.ready, 0),

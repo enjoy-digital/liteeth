@@ -12,7 +12,7 @@ from pathlib import Path
 from migen import *
 
 from litex.soc.interconnect.stream import *
-from liteeth.phy.parallel.xgmii import LiteEthPHYXGMII, LiteEthPHYXGMIIRX
+from liteeth.phy.parallel.xgmii import LiteEthPHYXGMII, LiteEthPHYXGMIIPads, LiteEthPHYXGMIIRX, LiteEthPHYXGMIITX
 
 from test.test_stream import StreamPacket, stream_inserter, stream_collector, compare_packets
 
@@ -384,6 +384,72 @@ class XGMII64bCSVReader:
             yield xgmii_interface.rx_data.eq(0x0707070707070707)
             yield
 
+# XGMII TX Helpers ---------------------------------------------------------------------------------
+
+def xgmii_tx_send(frames, pauses, dic):
+    """Send frames (lists of bytes, preamble included) to the XGMII TX, each one after a pause in
+    cycles, and return the (ctl, byte) characters seen on the XGMII."""
+    pads       = LiteEthPHYXGMIIPads()
+    dut        = LiteEthPHYXGMIITX(pads, 64, dic=dic)
+    characters = []
+    done       = [False]
+
+    def generator():
+        for frame, pause in zip(frames, pauses):
+            if pause:
+                yield dut.sink.valid.eq(0)
+                for _ in range(pause):
+                    yield
+            for i in range(0, len(frame), 8):
+                word = frame[i:i + 8]
+                yield dut.sink.valid.eq(1)
+                yield dut.sink.data.eq(int.from_bytes(bytes(word), "little"))
+                yield dut.sink.be.eq(2**len(word) - 1)
+                yield dut.sink.last.eq(i + 8 >= len(frame))
+                yield
+                while not (yield dut.sink.ready):
+                    yield
+        yield dut.sink.valid.eq(0)
+        for _ in range(16):
+            yield
+        done[0] = True
+
+    def monitor():
+        while not done[0]:
+            ctl  = yield pads.tx_ctl
+            data = yield pads.tx_data
+            characters.extend(((ctl >> i) & 1, (data >> (8*i)) & 0xff) for i in range(8))
+            yield
+
+    run_simulation(dut, [generator(), monitor()])
+    return characters
+
+def xgmii_decode(characters):
+    """Decode XGMII characters from the IEEE 802.3 clause 46 rules only: return the frames, with /S/
+    as the first preamble byte, and the gaps between them, counted from /T/ (included) to /S/."""
+    frames, gaps = [], []
+    frame, gap   = None, None
+    for n, (ctl, byte) in enumerate(characters):
+        if frame is None:
+            assert ctl, f"data 0x{byte:02x} outside of a frame"
+            if byte == 0xfb:
+                assert n%4 == 0, f"/S/ on lane {n%4}"
+                if gap is not None:
+                    gaps.append(gap)
+                frame = [0x55]
+            else:
+                assert byte == 0x07, f"control character 0x{byte:02x} between frames"
+                if gap is not None:
+                    gap += 1
+        elif ctl:
+            assert byte == 0xfd, f"control character 0x{byte:02x} in a frame"
+            frames.append(frame)
+            frame, gap = None, 1
+        else:
+            frame.append(byte)
+    assert frame is None, "last frame not terminated"
+    return frames, gaps
+
 # Test XGMII PHY -----------------------------------------------------------------------------------
 
 class TestXGMIIPHY(unittest.TestCase):
@@ -578,3 +644,21 @@ class TestXGMIIPHY(unittest.TestCase):
                      + "packet {}"
                     ).format(a, b, i, p)
                 )
+
+    def _xgmii_tx(self, dic, pause):
+        # Every length % 8 followed by every other one (lengths without the preamble).
+        lengths = [60 + n for a in range(8) for b in range(8) for n in (a, b)]
+        prng    = random.Random(42)
+        frames  = [[0x55]*7 + [0xd5] + [prng.randrange(256) for _ in range(l)] for l in lengths]
+        pauses  = [prng.randrange(pause + 1) for _ in frames]
+        return frames, *xgmii_decode(xgmii_tx_send(frames, pauses, dic))
+
+    def test_xgmii_tx_frames(self):
+        # Every frame must be complete on the XGMII, whatever the length of the previous ones.
+        for dic in [True, False]:
+            for pause in [0, 4]:
+                with self.subTest(dic=dic, pause=pause):
+                    sent, received, _ = self._xgmii_tx(dic, pause)
+                    self.assertEqual(len(received), len(sent))
+                    bad = [n for n, (r, s) in enumerate(zip(received, sent)) if r != s]
+                    self.assertEqual(bad, [], "frames altered on the XGMII")
