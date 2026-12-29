@@ -662,3 +662,12 @@ class TestXGMIIPHY(unittest.TestCase):
                     self.assertEqual(len(received), len(sent))
                     bad = [n for n, (r, s) in enumerate(zip(received, sent)) if r != s]
                     self.assertEqual(bad, [], "frames altered on the XGMII")
+
+    def test_xgmii_tx_min_gap(self):
+        # 12 bytes between frames, of which the deficit idle count can delete up to 3.
+        for dic, min_gap in [(True, 9), (False, 12)]:
+            for pause in [0, 4]:
+                with self.subTest(dic=dic, pause=pause):
+                    sent, _, gaps = self._xgmii_tx(dic, pause)
+                    self.assertEqual(len(gaps), len(sent) - 1)
+                    self.assertGreaterEqual(min(gaps), min_gap)

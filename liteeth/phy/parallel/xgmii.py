@@ -354,6 +354,9 @@ class LiteEthPHYXGMIITX(LiteXModule):
                 pads.tx_data.eq(Cat(XGMII_END, Replicate(XGMII_IDLE, 7))),
                 # Also, we're transmitting 64 bits worth of idle characters.
                 ifg_add_double.eq(1),
+                # The XGMII end of frame control character is on the first byte,
+                # so there is no remainder for the DIC mechanism.
+                *([NextValue(last_packet_rem, 0)] if dic else []),
                 # We're transmitting 8 bytes of IFG in this cycle. Thus we know
                 # that in the next cycle we can for sure start a new
                 # transmission, irrespective of whether we use DIC (either on
