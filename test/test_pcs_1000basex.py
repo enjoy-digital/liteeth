@@ -4,6 +4,7 @@
 # Copyright (c) 2026 Florent Kermarrec <florent@enjoy-digital.fr>
 # SPDX-License-Identifier: BSD-2-Clause
 
+import random
 import unittest
 
 from migen import *
@@ -595,6 +596,152 @@ class TestPCSNoAutoneg(unittest.TestCase):
 
 
 # Test PCS Link Partner Reboot ---------------------------------------------------------------------
+
+class PCSBypassDUT(LiteXModule):
+    """PCS (A) and a partner that A receives from: without Auto-Negotiation, with it, noise or nothing."""
+    FIXED, AUTONEG, NOISE, SILENCE = range(4)
+    def __init__(self, bypass=True, check_cycles=1024, partner_bypass=True):
+        timings = dict(check_period=check_cycles/125e6, breaklink_time=16/125e6, more_ack_time=128/125e6,
+            sgmii_ack_time=128/125e6)
+        bypass_time = 4*check_cycles/125e6
+        self.pcs_a   = PCS(lsb_first=True, autoneg_bypass_time=bypass_time if bypass else None, **timings)
+        self.fixed   = PCS(lsb_first=True, with_autoneg=False, sgmii=False, **timings)
+        self.autoneg = PCS(lsb_first=True, autoneg_bypass_time=bypass_time if partner_bypass else None, **timings)
+        self.partner = Signal(2)
+        self.noise   = Signal(10)
+        self.comb += [
+            Case(self.partner, {
+                self.FIXED   : self.pcs_a.tbi_rx.eq(self.fixed.tbi_tx),
+                self.AUTONEG : self.pcs_a.tbi_rx.eq(self.autoneg.tbi_tx),
+                self.NOISE   : self.pcs_a.tbi_rx.eq(self.noise),
+                self.SILENCE : self.pcs_a.tbi_rx.eq(0),
+            }),
+            self.fixed.tbi_rx.eq(self.pcs_a.tbi_tx),
+            self.autoneg.tbi_rx.eq(self.pcs_a.tbi_tx),
+            self.pcs_a.tbi_rx_ce.eq(1),
+            self.fixed.tbi_rx_ce.eq(1),
+            self.autoneg.tbi_rx_ce.eq(1),
+        ]
+
+
+class TestPCSAutonegBypass(unittest.TestCase):
+    clocks = {"sys": 10, "eth_tx": 10, "eth_rx": 10}
+
+    def run_dut(self, dut, generator):
+        prng = random.Random(1)
+        @passive
+        def noise():
+            while True:
+                yield dut.noise.eq(prng.getrandbits(10))
+                yield
+        run_simulation(dut, [generator(), noise()], clocks=self.clocks)
+
+    def wait(self, dut, up, cycles):
+        for cycle in range(cycles):
+            if (yield dut.pcs_a.link_up) == up:
+                return cycle
+            yield
+        self.fail(f"link_up did not become {up}")
+
+    def stay(self, dut, up, cycles):
+        for _ in range(cycles):
+            self.assertEqual((yield dut.pcs_a.link_up), up)
+            yield
+
+    def send(self, pcs, frame, gap=12):
+        for i, data in enumerate(frame):
+            yield pcs.sink.valid.eq(1)
+            yield pcs.sink.data.eq(data)
+            yield pcs.sink.last.eq(i == len(frame) - 1)
+            yield
+            while not (yield pcs.sink.ready):
+                yield
+        yield pcs.sink.valid.eq(0)
+        for _ in range(gap):
+            yield
+
+    def test_fixed_partner(self):
+        """Link after the bypass time, and frames both ways at line rate."""
+        dut      = PCSBypassDUT(check_cycles=8192) # As in hardware, longer than a few frames.
+        frame    = [0x55]*7 + [0xd5] + [n & 0xff for n in range(1514)]
+        received = {"a": [], "fixed": []}
+        @passive
+        def receiver(name, pcs):
+            current = []
+            yield pcs.source.ready.eq(1)
+            while True:
+                if (yield pcs.source.valid):
+                    self.assertEqual((yield pcs.source.error), 0)
+                    current.append((yield pcs.source.data))
+                    if (yield pcs.source.last):
+                        received[name].append(current)
+                        current = []
+                yield
+        def generator():
+            self.assertGreater((yield from self.wait(dut, 1, 60000)), 4*8192)
+            self.assertEqual((yield dut.pcs_a.autoneg_bypass), 1)
+            self.assertEqual((yield dut.pcs_a.is_sgmii), 0)
+            for _ in range(64):
+                yield
+            for _ in range(12): # Longer than two check periods.
+                yield from self.send(dut.pcs_a, frame)
+                self.assertEqual((yield dut.pcs_a.link_up), 1)
+            for _ in range(12):
+                yield from self.send(dut.fixed, frame)
+                self.assertEqual((yield dut.pcs_a.link_up), 1)
+            for _ in range(64):
+                yield
+        run_simulation(dut, [generator(), receiver("a", dut.pcs_a), receiver("fixed", dut.fixed)],
+            clocks=self.clocks)
+        self.assertEqual(received, {"a": [frame]*12, "fixed": [frame]*12})
+
+    def test_fixed_partner_without_bypass(self):
+        dut = PCSBypassDUT(bypass=False)
+        self.run_dut(dut, lambda: self.stay(dut, 0, 12000))
+
+    def test_link_loss(self):
+        """The link goes down with noise or nothing on the line, stays down, and comes back."""
+        dut = PCSBypassDUT()
+        def generator():
+            for partner in [dut.NOISE, dut.SILENCE]:
+                yield dut.partner.eq(partner)
+                yield
+                yield from self.wait(dut, 0, 4000)
+                yield from self.stay(dut, 0, 12000)
+                yield dut.partner.eq(dut.FIXED)
+                yield from self.wait(dut, 1, 12000)
+                self.assertEqual((yield dut.pcs_a.autoneg_bypass), 1)
+        self.run_dut(dut, generator)
+
+    def test_partner_with_autoneg(self):
+        """Two PCS with the bypass negotiate."""
+        dut = PCSBypassDUT()
+        def generator():
+            yield dut.partner.eq(dut.AUTONEG)
+            yield
+            yield from self.wait(dut, 1, 4000)
+            for _ in range(12000):
+                self.assertEqual((yield dut.pcs_a.link_up),            1)
+                self.assertEqual((yield dut.pcs_a.autoneg_bypass),   0)
+                self.assertEqual((yield dut.autoneg.autoneg_bypass), 0)
+                yield
+        self.run_dut(dut, generator)
+
+    def test_partner_starts_autoneg(self):
+        """The Auto-Negotiation restarts when the partner sends configuration words."""
+        dut = PCSBypassDUT(partner_bypass=False)
+        def generator():
+            yield from self.wait(dut, 1, 8000)
+            self.assertEqual((yield dut.pcs_a.autoneg_bypass), 1)
+            yield dut.partner.eq(dut.AUTONEG)
+            yield
+            yield from self.wait(dut, 0, 4000)
+            yield from self.wait(dut, 1, 4000)
+            self.assertEqual((yield dut.pcs_a.autoneg_bypass), 0)
+            yield from self.stay(dut, 1, 8000)
+            self.assertEqual((yield dut.pcs_a.autoneg_bypass), 0)
+        self.run_dut(dut, generator)
+
 
 class PCSRebootDUT(LiteXModule):
     """Two 1000BASE-X PCS with independent clock domains; A can be rebooted on its own."""

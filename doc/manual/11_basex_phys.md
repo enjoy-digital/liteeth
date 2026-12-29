@@ -107,12 +107,18 @@ which asks the PMA to reset its receiver.
 | `more_ack_time` | 10 ms | Extra acknowledges, 1000BASE-X |
 | `sgmii_ack_time` | 1.6 ms | Extra acknowledges, SGMII |
 | `with_autoneg` | True | False for a fixed link without configuration words |
+| `autoneg_bypass_time` | None | Idles without configuration words before a link without autonegotiation |
 
 With `with_autoneg=False`, the PCS sends idles from the start and raises `link_up` when the
 checker sees valid ordered sets. This serves a link partner with autonegotiation disabled. Without
 autonegotiation, `sgmii=None` selects SGMII: the link runs at 1 Gbps and `is_sgmii` reads 1; pass
 `sgmii=False` for a 1000BASE-X link. The 2500BASE-X PHYs run the same autonegotiation as
 1000BASE-X, so a 2.5 Gbps link partner with autonegotiation disabled needs `with_autoneg=False`.
+
+With `autoneg_bypass_time` (200e-3 is a usual value), the PCS negotiates with the partners that do,
+and also links with a 1000BASE-X partner that does not: after this time with only idles, `link_up` and
+`autoneg_bypass` rise, at 1 Gbps full duplex. Configuration words from the partner restart the
+autonegotiation. Without autonegotiation, the PCS does not know whether the partner receives it.
 
 ### SGMII {#basex-sgmii}
 

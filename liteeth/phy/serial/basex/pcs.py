@@ -144,6 +144,7 @@ class PCSTX(LiteXModule):
 class PCSRX(LiteXModule):
     def __init__(self, lsb_first=False):
         self.seen_valid_ci   = Signal()   # CI seen.
+        self.seen_idle       = Signal()   # Idle seen.
         self.seen_config_reg = Signal()   # Config seen.
         self.config_reg      = Signal(16) # Config register (16-bit).
         self.sgmii_speed     = Signal(2)  # SGMII speed.
@@ -206,6 +207,7 @@ class PCSRX(LiteXModule):
                     If((self.decoder.d == D( 5, 6)) | # /I1/.
                        (self.decoder.d == D(16, 2)),  # /I2/.
                         self.seen_valid_ci.eq(1),
+                        self.seen_idle.eq(1),
                         NextState("START")
                     )
                 ).Else(
@@ -272,6 +274,12 @@ class PCS(LiteXModule):
     - 32 : 32-bit datapath for transceivers with hard 8b/10b coding (4 code-groups per cycle,
            tx/rx data/char_is_k interface), 1000BASE-X only.
 
+    autoneg_bypass_time (seconds, None: disabled) brings the link up at 1000 Mbps full duplex, without
+    Auto-Negotiation, with a link partner that only sends Idles for that time: some switches do not
+    negotiate on a port with a fixed speed. A partner that negotiates never only sends Idles for
+    long: use a time longer than its restarts (200e-3 as many PHYs). When the partner sends
+    configuration words, the Auto-Negotiation restarts.
+
     sys_clk_freq sets the one-second CSR link-event debounce. If omitted, add_csr()
     uses the frequency from LiteXContext.top for compatibility with existing targets.
     """
@@ -287,8 +295,12 @@ class PCS(LiteXModule):
         with_csr        = False,
         with_autoneg    = True,
         sys_clk_freq    = None,
+        autoneg_bypass_time = None,
     ):
         assert dw in [8, 32]
+        with_autoneg_bypass = autoneg_bypass_time is not None
+        if with_autoneg_bypass:
+            assert dw == 8 and with_autoneg and sgmii is not True
         self.sys_clk_freq = sys_clk_freq
         if dw == 8:
             self.tx = ClockDomainsRenamer("eth_tx")(PCSTX(lsb_first=lsb_first))
@@ -324,6 +336,7 @@ class PCS(LiteXModule):
         self.is_sgmii     = is_sgmii     = Signal()
         self.linkdown     = linkdown     = Signal()
         self.autoneg_ack  = autoneg_ack  = Signal()
+        self.autoneg_bypass = autoneg_bypass = Signal() # Link without Auto-Negotiation.
 
         # Sink -> TX / RX -> Source.
         if dw == 8:
@@ -366,9 +379,44 @@ class PCS(LiteXModule):
             ).Else(
                 checker_count.eq(checker_count - 1)
             ),
-            If(seen_valid_ci.o, checker_error.eq(0)),
+            If(seen_valid_ci.o & ~autoneg_bypass, checker_error.eq(0)),
             If(checker_tick,    checker_error.eq(1))
         ]
+
+        # Autoneg Bypass.
+        # ---------------
+        if with_autoneg_bypass:
+            self.bypass_timer = bypass_timer = ClockDomainsRenamer("eth_tx")(WaitTimer(autoneg_bypass_time * eth_tx_clk_freq))
+            self.idle_match   = idle_match   = PulseSynchronizer("eth_rx", "eth_tx")
+            # 16 Idles without an invalid code-group: noise has valid ones from time to time. At line rate,
+            # there are a few Idles between two frames.
+            idle_count = Signal(max=16)
+            self.sync.eth_rx += [
+                idle_match.i.eq(0),
+                If(self.rx.seen_config_reg | (self.rx.decoder.ce & self.rx.decoder.invalid),
+                    idle_count.eq(0)
+                ).Elif(self.rx.seen_idle,
+                    idle_count.eq(idle_count + 1),
+                    idle_match.i.eq(idle_count == (16 - 1))
+                )
+            ]
+            # Only Idles during the last check period.
+            idle_seen = Signal()
+            idle_only = Signal()
+            self.sync.eth_tx += [
+                If(checker_tick,
+                    idle_only.eq(idle_seen),
+                    idle_seen.eq(0)
+                ),
+                If(idle_match.o,
+                    idle_seen.eq(1),
+                    If(autoneg_bypass, checker_error.eq(0))
+                ),
+                If(rx_config_reg_abi.o | rx_config_reg_zero.o,
+                    idle_seen.eq(0),
+                    idle_only.eq(0)
+                )
+            ]
 
         # Linkdown/Speed Detection.
         # -------------------------
@@ -379,7 +427,7 @@ class PCS(LiteXModule):
         sgmii_tx_speed    = Signal(2)
         sgmii_rx_speed    = Signal(2)
         if sgmii is None:
-            self.comb += is_sgmii.eq(self.lp_abi.o[0])
+            self.comb += is_sgmii.eq(self.lp_abi.o[0] & ~autoneg_bypass)
         else:
             self.comb += is_sgmii.eq(int(sgmii))
         self.comb += [
@@ -392,7 +440,7 @@ class PCS(LiteXModule):
             # - 1000BASE-X : linkup can be inferred by non-empty reg.
             # - SGMII      : linkup is indicated with bit 15.
             If(~is_sgmii,
-                linkdown.eq(self.lp_abi.o == 0),
+                linkdown.eq((self.lp_abi.o == 0) & ~autoneg_bypass),
                 self.tx.sgmii_speed.eq(0b10),
                 self.rx.sgmii_speed.eq(0b10),
             ).Else(
@@ -454,6 +502,24 @@ class PCS(LiteXModule):
                     NextState("AUTONEG-BREAKLINK")
                 )
             )
+            if with_autoneg_bypass:
+                fsm.act("AUTONEG-BREAKLINK",
+                    NextValue(autoneg_bypass, 0)
+                )
+                fsm.act("AUTONEG-WAIT-ABI",
+                    bypass_timer.wait.eq(idle_only),
+                    If(bypass_timer.done & ~rx_config_reg_abi.o,
+                        NextValue(autoneg_bypass, 1),
+                        NextState("RUNNING")
+                    )
+                )
+                fsm.act("RUNNING",
+                    # Link partner starting Auto-Negotiation: restart too.
+                    If(autoneg_bypass & (rx_config_reg_abi.o | rx_config_reg_zero.o),
+                        self.restart.eq(1),
+                        NextState("AUTONEG-BREAKLINK")
+                    )
+                )
             # ACKNOWLEDGE_DETECT.
             fsm.act("AUTONEG-WAIT-ACK",
                 self.tx.config_valid.eq(1),
