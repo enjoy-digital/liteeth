@@ -43,6 +43,7 @@ class V7_1000BASEX(LiteXModule):
         self.sink    = pcs.sink
         self.source  = pcs.source
         self.link_up = pcs.link_up
+        self.tx_gap_cycles = pcs.tx_gap_cycles # SGMII at 10/100Mbps.
 
         # PMA --------------------------------------------------------------------------------------
         self.pma = pma = PMA_V7_GTH_BASEX(
