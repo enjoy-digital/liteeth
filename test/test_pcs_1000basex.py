@@ -8,9 +8,10 @@ import unittest
 
 from migen import *
 from litex.gen import LiteXContext, LiteXModule
-from litex.gen.sim import run_simulation
+from litex.gen.sim import run_simulation, passive
 from litex.soc.cores.code_8b10b import K, D, Encoder
 
+from liteeth.mac.gap import LiteEthMACGap
 from liteeth.phy.pcs_1000basex import (
     PCS,
     PCSGearbox,
@@ -348,6 +349,137 @@ class TestPCSAutonegConfig(unittest.TestCase):
             })
 
         self.assertEqual(state_cycles[250e6] - 1, 2 * (state_cycles[125e6] - 1))
+
+
+# Test PCS SGMII Frames ----------------------------------------------------------------------------
+
+class SGMIIDUT(LiteXModule):
+    """PCS (with the MAC's gap) connected to the PCS datapaths of a SGMII PHY."""
+    def __init__(self):
+        self.pcs    = PCS(
+            check_period   = 4000/125e6, # Longer than a frame at 10Mbps, as 6ms is for 1518 bytes.
+            breaklink_time = 4/125e6,
+            more_ack_time  = 16/125e6,
+            sgmii_ack_time = 16/125e6,
+        )
+        self.gap    = ClockDomainsRenamer("eth_tx")(LiteEthMACGap(8, cycles=self.pcs.tx_gap_cycles))
+        self.phy_tx = ClockDomainsRenamer("eth_tx")(PCSTX())
+        self.phy_rx = ClockDomainsRenamer("eth_rx")(PCSRX())
+        self.comb += [
+            self.gap.source.connect(self.pcs.sink),
+            self.pcs.tbi_rx.eq(self.phy_tx.encoder.output[0]),
+            self.pcs.tbi_rx_ce.eq(1),
+            self.phy_rx.decoder.input.eq(self.pcs.tbi_tx),
+            self.phy_rx.decoder.ce.eq(1),
+            self.pcs.source.ready.eq(1),
+            self.phy_rx.source.ready.eq(1),
+        ]
+
+
+class TestPCSSGMIIFrames(unittest.TestCase):
+    clocks   = {"sys": 10, "eth_tx": 10, "eth_rx": 10}
+    speeds   = [(SGMII_10MBPS_SPEED, 100), (SGMII_100MBPS_SPEED, 10), (SGMII_1000MBPS_SPEED, 1)]
+    preamble = [0x55]*7 + [0xd5]
+    frames   = [[(17*n + i) & 0xff for i in range(length)] for n, length in enumerate((12, 13, 1, 8))]
+
+    @staticmethod
+    def send(sink, frame):
+        for n, data in enumerate(frame):
+            yield sink.valid.eq(1)
+            yield sink.data.eq(data)
+            yield sink.last.eq(n == len(frame) - 1)
+            yield
+            cycles = 0
+            while not (yield sink.ready):
+                cycles += 1
+                assert cycles < 2000, "TX blocked"
+                yield
+        yield sink.valid.eq(0)
+
+    @staticmethod
+    @passive
+    def receive(source, frames):
+        frame = []
+        while True:
+            if (yield source.valid):
+                assert not (yield source.error)
+                frame.append((yield source.data))
+                if (yield source.last):
+                    frames.append(frame)
+                    frame = []
+            yield
+
+    @staticmethod
+    @passive
+    def monitor(tx, cycles, gaps):
+        """Cycles of each frame on the wire (/S/ to the last data), and between two frames (/T/ to /S/)."""
+        count, last = 0, None
+        while True:
+            k, d = (yield tx.encoder.k[0]), (yield tx.encoder.d[0])
+            count += 1
+            if k and d == K(27, 7):
+                if last is not None:
+                    gaps.append(count)
+                count, last = 0, "S"
+            if k and d == K(29, 7):
+                cycles.append(count)
+                count, last = 0, "T"
+            yield
+
+    def check(self, speed, repeat):
+        dut = SGMIIDUT()
+        to_phy, to_mac, cycles, gaps = [], [], [], []
+        frames = [self.preamble + frame for frame in self.frames]
+
+        def phy():
+            yield dut.phy_tx.sgmii_speed.eq(speed)
+            yield dut.phy_rx.sgmii_speed.eq(speed)
+            yield dut.phy_tx.config_reg.eq(1 << 15 | 1 << 14 | 1 << 12 | speed << 10 | 1)
+            yield dut.phy_tx.config_valid.eq(1)
+            for _ in range(200):
+                yield
+            yield dut.phy_tx.config_valid.eq(0)
+            for _ in range(100):
+                yield
+            for frame in frames:
+                yield from self.send(dut.phy_tx.sink, frame)
+                for _ in range(12*repeat):
+                    yield
+
+        def mac():
+            for _ in range(300):
+                yield
+            self.assertEqual((yield dut.pcs.link_up), 1)
+            self.assertEqual((yield dut.pcs.is_sgmii), 1)
+            self.assertEqual((yield dut.pcs.rx.sgmii_speed), speed)
+            for frame in frames:
+                yield from self.send(dut.gap.sink, frame)
+            for _ in range(30*repeat + 100):
+                yield
+            self.assertEqual((yield dut.pcs.link_up), 1)
+
+        run_simulation(dut, {
+            "eth_tx": [phy(), mac(), self.monitor(dut.pcs.tx, cycles, gaps)],
+            "eth_rx": [self.receive(dut.pcs.source, to_mac), self.receive(dut.phy_rx.source, to_phy)],
+        }, clocks=self.clocks)
+        self.assertEqual(to_phy, frames)
+        self.assertEqual(to_mac, frames)
+        # Each byte is repeated 100/10/1 times, and 96 bit times separate the frames.
+        self.assertEqual(cycles, [len(frame)*repeat for frame in frames])
+        self.assertGreaterEqual(min(gaps), 12*repeat)
+        self.assertLessEqual(max(gaps), 12*repeat + 4)
+
+    def test_10mbps(self):
+        self.check(*self.speeds[0])
+
+    def test_100mbps(self):
+        self.check(*self.speeds[1])
+
+    def test_1000mbps(self):
+        self.check(*self.speeds[2])
+
+    def test_gap_is_static_without_sgmii(self):
+        self.assertIsNone(PCS(sgmii=False).tx_gap_cycles)
 
 
 # Test PCS without Auto-Negotiation ----------------------------------------------------------------

@@ -82,6 +82,7 @@ class PCSTX(LiteXModule):
             # Wait for valid Data.
             ).Else(
                 If(sink.valid,
+                    timer.enable.eq(1), # /S/ is the first cycle of the first byte.
                     sink.ready.eq(timer.done),
                     self.encoder.d[0].eq(K(27, 7)), # Start-of-packet /S/.
                     NextState("DATA")
@@ -164,7 +165,8 @@ class PCSRX(LiteXModule):
         # Buffer.
         # -------
         self.buffer = buffer = stream.Buffer([("data", 8)], pipe_valid=True, pipe_ready=False)
-        self.comb += If(timer.ce & timer.done,
+        # The last byte goes out at the end of the frame, when the timer is stopped.
+        self.comb += If(timer.ce & (timer.done | ~timer.enable),
             buffer.source.connect(source, omit={"last", "error"}),
             source.last.eq(buffer.source.valid & ~buffer.sink.valid), # Last when next is not valid.
         )
@@ -184,7 +186,7 @@ class PCSRX(LiteXModule):
                     # K-character is Start-of-packet /S/.
                     If(self.decoder.d == K(27, 7),
                         timer.enable.eq(1),
-                        buffer.sink.valid.eq(1),
+                        buffer.sink.valid.eq(timer.done), # At 10/100Mbps, taken at its last cycle.
                         buffer.sink.data.eq(0x55), # First Preamble Byte.
                         NextState("DATA")
                     )
@@ -399,6 +401,18 @@ class PCS(LiteXModule):
                 self.rx.sgmii_speed.eq(sgmii_rx_speed),
             )
         ]
+
+        # TX Gap.
+        # -------
+        # Cycles between two frames for the MAC: a byte lasts 10/100 cycles at 100/10Mbps.
+        self.tx_gap_cycles = None
+        if sgmii is not False:
+            self.tx_gap_cycles = Signal(max=100*eth_interpacket_gap + 1, reset=eth_interpacket_gap)
+            self.comb += Case(self.tx.sgmii_speed, {
+                SGMII_10MBPS_SPEED  : self.tx_gap_cycles.eq(100*eth_interpacket_gap),
+                SGMII_100MBPS_SPEED : self.tx_gap_cycles.eq( 10*eth_interpacket_gap),
+                "default"           : self.tx_gap_cycles.eq(    eth_interpacket_gap),
+            })
 
         # TX Config.
         # ----------
