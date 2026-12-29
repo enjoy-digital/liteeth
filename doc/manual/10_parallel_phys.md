@@ -238,8 +238,10 @@ With a fixed 125 MHz `tx_clk` from the design, the PHY generates the slower TXC 
 sends one nibble per divided period.
 
 **Gowin GW5.** The GW5 PHY follows the ECP5 one with the `IODELAY` primitive. Its transmit clock
-delay is also a register, `txdelay_taps`, for tuning on the board. It runs at 1 Gbps only, without
-in-band status decoding.
+delay is also a register, `txdelay_taps`, for tuning on the board. The in-band status is off by
+default (`with_inband_status`). `with_dynamic_link=True` works as on the ECP5. With `sys_clk_freq` too, the PHY
+measures the speed from the receive clock until the external PHY reports a link, for the ones that
+send no in-band status; the `speed_status` register shows this measure.
 
 **Efinix.** The Trion and Titanium PHYs take the platform, to create the PLL of the family. Their
 delays are fixed PLL phases, not parameters. Their clock domains are named after an instance
@@ -390,7 +392,7 @@ exchanges bare frames. [Simulation and verification](#simulation) shows how to r
 - **Receive errors on MII and GMII.** The MII, GMII and GMII/MII PHYs ignore RX_ER; only the FCS
   check of the MAC catches a corrupted frame.
 - **GMII outside Xilinx.** The GMII and GMII/MII clock modules instantiate `BUFG` primitives.
-- **RGMII speeds.** Only the ECP5 PHY, with `with_dynamic_link`, runs at 10 and 100 Mbps; the
+- **RGMII speeds.** Only the ECP5 and GW5A PHYs, with `with_dynamic_link`, run at 10 and 100 Mbps; the
   other RGMII PHYs run at 1 Gbps.
 - **RGMII in the generator.** The generator accepts the 7-Series, UltraScale and ECP5 RGMII PHYs
   only; the GW5, Titanium and Trion PHYs are also not exported by `liteeth.phy`.

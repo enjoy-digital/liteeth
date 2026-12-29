@@ -114,7 +114,7 @@ autonegotiation result is in the vendor registers of the external PHY. A PHY add
   added once: by the external PHY or by the FPGA, never both and never neither. `tx_delay` and
   `rx_delay` set the FPGA side; a board whose external PHY adds the transmit delay uses
   `tx_delay=0`, as the ECP5 targets do. Wrong delays give a link with CRC errors or no traffic.
-- **ECP5 RGMII.** `ethphy_rx_inband_status` shows the link, speed and duplex that the external PHY
+- **ECP5 and GW5A RGMII.** `ethphy_rx_inband_status` shows the link, speed and duplex that the external PHY
   reports between frames. A speed other than 1000 Mbps needs the experimental
   `with_dynamic_link` option.
 
