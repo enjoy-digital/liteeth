@@ -101,7 +101,7 @@ In every state after the break, a checker expects a valid /C/ or /I/ ordered set
 which asks the PMA to reset its receiver.
 
 | Parameter | Default | Role |
-|--------------------|------------|-----------------------------------------------------|
+|----------------------------|------------|---------------------------------------------|
 | `check_period` | 6 ms | Longest time without a valid /C/ or /I/ |
 | `breaklink_time` | 10 ms | Empty configuration words at the start |
 | `more_ack_time` | 10 ms | Extra acknowledges, 1000BASE-X |
