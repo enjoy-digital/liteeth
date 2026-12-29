@@ -124,7 +124,7 @@ families. LVDS means FPGA I/O pins with clock recovery in the fabric: the Select
 UltraScale and UltraScale+ devices, and the LVDS pins of Titanium. GMII needs Xilinx clock buffers,
 so it runs on the Xilinx families only. GW5A is the Gowin GW5AST-138, whose transceivers the BASE-X and BASE-R PHYs drive.
 
-The RGMII PHY of the ECP5 can also read the link speed from the external PHY and follow a link
+The RGMII PHYs of the ECP5 and the GW5A can also read the link speed from the external PHY and follow a link
 partner at 10 and 100 Mbps (`with_dynamic_link`); the other RGMII PHYs run at 1 Gbps.
 
 The 10BASE-T PHY drives the twisted pairs from FPGA pins with a few resistors and capacitors. Its
