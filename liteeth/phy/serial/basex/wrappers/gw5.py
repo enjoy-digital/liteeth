@@ -49,6 +49,7 @@ class GW5_1000BASEX(LiteXModule):
         pcs_kwargs.setdefault("eth_tx_clk_freq", self.tx_clk_freq)
         self.pcs = pcs = PCS(lsb_first=True, **pcs_kwargs)
         self.link_up = pcs.link_up
+        self.tx_gap_cycles = pcs.tx_gap_cycles # SGMII at 10/100Mbps.
         if with_csr:
             self.add_csr()
 
